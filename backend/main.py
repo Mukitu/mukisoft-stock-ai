@@ -216,6 +216,14 @@ def cache_set(key: str, value: Any, ttl_seconds: int = 180) -> None:
     _TTL_CACHE[key] = (time.monotonic() + ttl_seconds, value)
 
 
+def _invalidate_analysis_ttl_cache() -> int:
+    """Clears cached per-symbol /api/analyze results after a board sync."""
+    stale_keys = [k for k in list(_TTL_CACHE.keys()) if k.startswith("analyze:")]
+    for k in stale_keys:
+        _TTL_CACHE.pop(k, None)
+    return len(stale_keys)
+
+
 def load_persistent_picks(cycle_key: str) -> dict[str, Any] | None:
     if _DAILY_PICKS_MEMORY["date_key"] == cycle_key and _DAILY_PICKS_MEMORY["data"]:
         return _DAILY_PICKS_MEMORY["data"]
@@ -996,6 +1004,7 @@ def _seed_cache_from_edge_ml_snapshot() -> None:
                         "ycp": ycp,
                         "change_pct": chg_pct,
                         "volume": _parse_float(item.get("volume")),
+                        "updated_ts": 0.0,
                     }
                     seeded_quotes += 1
                 history = item.get("chart_history")
@@ -1087,6 +1096,8 @@ def _board_df_to_lookup_map(board_df: pd.DataFrame | None) -> dict[str, dict[str
     df.columns = [str(c).lower().strip() for c in df.columns]
     sym_col = "symbol" if "symbol" in df.columns else (df.columns[1] if len(df.columns) > 1 else df.columns[0])
     today_iso = get_bst_now().date().isoformat()
+    is_live_session = bool(get_bd_market_session().get("is_live"))
+    sync_ts = time.time()
     out: dict[str, dict[str, Any]] = {}
     for _, row in df.iterrows():
         sym = str(row.get(sym_col, "")).strip().upper()
@@ -1095,7 +1106,10 @@ def _board_df_to_lookup_map(board_df: pd.DataFrame | None) -> dict[str, dict[str
         ltp = _parse_float(row.get("ltp"))
         close_p = _parse_float(row.get("close", row.get("closep")))
         ycp = _parse_float(row.get("ycp"))
-        price = ltp if ltp > 0 else (close_p if close_p > 0 else ycp)
+        if not is_live_session and close_p > 0:
+            price = close_p
+        else:
+            price = ltp if ltp > 0 else (close_p if close_p > 0 else ycp)
         if price <= 0:
             continue
         ycp_val = ycp if ycp > 0 else price
@@ -1118,6 +1132,7 @@ def _board_df_to_lookup_map(board_df: pd.DataFrame | None) -> dict[str, dict[str
             "ycp": ycp_val,
             "change_pct": chg_pct,
             "volume": vol,
+            "updated_ts": sync_ts,
         }
     return out
 
@@ -1134,9 +1149,10 @@ def _merge_quote_into_df(
 
     ycp = _parse_float(quote.get("ycp")) or close_p
     open_p = _parse_float(quote.get("open")) or ycp or close_p
-    high_p = max(_parse_float(quote.get("high")), open_p, close_p)
-    low_cand = _parse_float(quote.get("low"))
-    low_p = min(low_cand, open_p, close_p) if low_cand > 0 else min(open_p, close_p)
+    raw_high = _parse_float(quote.get("high"))
+    raw_low = _parse_float(quote.get("low"))
+    high_p = max(raw_high, open_p, close_p)
+    low_p = min(raw_low, open_p, close_p) if raw_low > 0 else min(open_p, close_p)
     vol = max(0.0, _parse_float(quote.get("volume")))
     quote_date = str(quote.get("date") or get_bst_now().date().isoformat())[:10]
 
@@ -1148,17 +1164,32 @@ def _merge_quote_into_df(
     last_close = float(work.iloc[-1]["close"])
 
     if quote_date > last_date:
-        # Only append a new bar if quote reflects a fresh trading session or different price/volume
+        # Append a new bar when quote reflects a fresh trading session or price/volume change
         if abs(close_p - last_close) > 1e-6 or vol > 0:
             new_row = pd.DataFrame(
                 [{"date": quote_date, "open": open_p, "high": high_p, "low": low_p, "close": close_p, "volume": vol}]
             )
             work = pd.concat([work, new_row], ignore_index=True)
+        else:
+            work.iloc[-1, work.columns.get_loc("close")] = close_p
     elif quote_date == last_date:
         work.iloc[-1, work.columns.get_loc("open")] = open_p
-        work.iloc[-1, work.columns.get_loc("high")] = max(high_p, float(work.iloc[-1]["high"]))
-        work.iloc[-1, work.columns.get_loc("low")] = min(low_p, float(work.iloc[-1]["low"]))
+        work.iloc[-1, work.columns.get_loc("high")] = (
+            high_p if raw_high > 0 else max(high_p, float(work.iloc[-1]["high"]))
+        )
+        work.iloc[-1, work.columns.get_loc("low")] = (
+            low_p if raw_low > 0 else min(low_p, float(work.iloc[-1]["low"]))
+        )
         work.iloc[-1, work.columns.get_loc("close")] = close_p
+        if vol > 0:
+            work.iloc[-1, work.columns.get_loc("volume")] = vol
+    else:
+        # Always override the latest candle with the freshly synced board price even if quote_date <= last_date
+        cur_high = float(work.iloc[-1]["high"])
+        cur_low = float(work.iloc[-1]["low"])
+        work.iloc[-1, work.columns.get_loc("close")] = close_p
+        work.iloc[-1, work.columns.get_loc("high")] = max(cur_high, close_p)
+        work.iloc[-1, work.columns.get_loc("low")] = min(cur_low, close_p) if cur_low > 0 else close_p
         if vol > 0:
             work.iloc[-1, work.columns.get_loc("volume")] = vol
 
@@ -1519,6 +1550,7 @@ async def scrape_cse_board_map() -> dict[str, dict[str, Any]]:
                 "ycp": ycp_val,
                 "change_pct": round(((price - ycp_val) / ycp_val) * 100.0, 2) if ycp_val > 0 else 0.0,
                 "volume": vol,
+                "updated_ts": time.time(),
             }
         if board_map:
             cache_set("cse_board_map", board_map, ttl_seconds=300)
@@ -1532,6 +1564,48 @@ async def scrape_cse_current_board_quote(symbol: str) -> dict[str, Any] | None:
     """Dynamically scrapes CSE current price table for any CSE ticker (timeout=6s)."""
     board_map = await scrape_cse_board_map()
     return board_map.get(symbol)
+
+
+def _sync_disk_ohlcv_caches_from_warm_lookup() -> int:
+    """
+    Immediately updates persisted 90D symbol_ohlcv_cache/*.json files with the latest
+    synced DSE & CSE board prices so disk caches never serve stale candle closes.
+    """
+    if not SYMBOL_CACHE_DIR.exists():
+        return 0
+    updated_count = 0
+    for cache_file in SYMBOL_CACHE_DIR.glob("*.json"):
+        try:
+            saved = json.loads(cache_file.read_text(encoding="utf-8"))
+            if not isinstance(saved, dict):
+                continue
+            exch = str(saved.get("exchange") or "").strip().upper()
+            sym = str(saved.get("symbol") or "").strip().upper()
+            rows = saved.get("rows")
+            if exch not in {"DSE", "CSE"} or not sym or not isinstance(rows, list) or not rows:
+                continue
+            quote = _get_warm_lookup_quote(exch, sym)
+            if not quote:
+                continue
+            df = _normalize_ohlcv_df(pd.DataFrame(rows))
+            if df is None or len(df) == 0:
+                continue
+            merged = _merge_quote_into_df(df, quote)
+            if merged is None or len(merged) == 0:
+                continue
+            prev_close = float(df.iloc[-1]["close"])
+            new_close = float(merged.iloc[-1]["close"])
+            if abs(prev_close - new_close) > 1e-6 or len(merged) != len(df):
+                save_symbol_ohlcv_cache(
+                    exch,
+                    sym,
+                    merged,
+                    str(saved.get("source_label") or f"Official {exch} Warm 90D OHLCV"),
+                )
+                updated_count += 1
+        except Exception as exc:
+            logger.debug("Failed syncing disk cache %s: %s", cache_file.name, exc)
+    return updated_count
 
 
 async def refresh_warm_symbol_lookup(force: bool = False) -> dict[str, int]:
@@ -1562,6 +1636,10 @@ async def refresh_warm_symbol_lookup(force: bool = False) -> dict[str, int]:
     bd_map = _board_df_to_lookup_map(bd_df) if isinstance(bd_df, pd.DataFrame) else {}
     # Merge dsebd.org full ticker tape + bdshare real-volume board so 100% of DSE tickers are present
     dse_map: dict[str, dict[str, Any]] = {**scraped_map, **bd_map}
+    for sym, scraped_q in scraped_map.items():
+        bd_q = bd_map.get(sym)
+        if bd_q and _parse_float(bd_q.get("volume")) <= 0 and _parse_float(scraped_q.get("volume")) > 0:
+            dse_map[sym] = scraped_q
     if isinstance(bd_df, pd.DataFrame) and len(bd_df) > 0:
         cache_set("dse_board_df", bd_df, ttl_seconds=300)
     elif isinstance(scraped_dse_df, pd.DataFrame) and len(scraped_dse_df) > 0:
@@ -1580,16 +1658,21 @@ async def refresh_warm_symbol_lookup(force: bool = False) -> dict[str, int]:
         if updated:
             _WARM_LOOKUP_UPDATED_TS = time.time()
 
+    disk_synced = 0
     if updated:
+        _invalidate_analysis_ttl_cache()
         _save_warm_symbol_lookup_to_disk()
+        disk_synced = await asyncio.to_thread(_sync_disk_ohlcv_caches_from_warm_lookup)
         logger.info(
-            "Refreshed warm symbol lookup table (DSE=%d, CSE=%d)",
+            "Refreshed warm symbol lookup table (DSE=%d, CSE=%d, disk_caches_synced=%d)",
             len(_WARM_SYMBOL_LOOKUP["DSE"]),
             len(_WARM_SYMBOL_LOOKUP["CSE"]),
+            disk_synced,
         )
     return {
         "DSE": len(_WARM_SYMBOL_LOOKUP["DSE"]),
         "CSE": len(_WARM_SYMBOL_LOOKUP["CSE"]),
+        "disk_caches_synced": disk_synced,
     }
 
 
@@ -1786,15 +1869,21 @@ async def fetch_dynamic_ohlcv_for_symbol(
     live_quote: dict[str, Any] | None = _get_warm_lookup_quote(exchange, symbol)
     quote_source = f"Official {exchange} Warm {session_tag} Board" if live_quote else ""
 
-    # 1. Check per-symbol disk cache first (including startup-seeded 90D OHLCV from ml_analysis_cache.json)
+    # 1. Check per-symbol disk cache first (when warm board holds a synced live/closing quote)
     cached_meta = load_symbol_ohlcv_cache_with_meta(exchange, symbol)
-    if cached_meta is not None and live_quote is not None:
+    if cached_meta is not None and live_quote is not None and float(live_quote.get("updated_ts") or 0.0) > 0.0:
         cached_df, cached_label, cached_ts = cached_meta
         max_age_sec = 900 if session["is_live"] else 86_400
         if len(cached_df) >= 15 and cached_ts > 0 and (time.time() - cached_ts) <= max_age_sec:
             merged_fast = _merge_quote_into_df(cached_df, live_quote)
             if merged_fast is not None and len(merged_fast) > 0:
-                return merged_fast, f"{cached_label} + {quote_source}"
+                merged_label = f"{cached_label} + {quote_source}"
+                if (
+                    abs(float(merged_fast.iloc[-1]["close"]) - float(cached_df.iloc[-1]["close"])) > 1e-6
+                    or len(merged_fast) != len(cached_df)
+                ):
+                    save_symbol_ohlcv_cache(exchange, symbol, merged_fast, merged_label)
+                return merged_fast, merged_label
 
     async def _bdshare_hist_task() -> pd.DataFrame | None:
         try:
@@ -1825,7 +1914,8 @@ async def fetch_dynamic_ohlcv_for_symbol(
                 try:
                     bg_df = task.result()
                     if isinstance(bg_df, pd.DataFrame) and len(bg_df) >= 5:
-                        merged_bg = _merge_quote_into_df(bg_df, live_quote)
+                        latest_q = _get_warm_lookup_quote(exchange, symbol) or live_quote
+                        merged_bg = _merge_quote_into_df(bg_df, latest_q)
                         if merged_bg is not None and len(merged_bg) > 0:
                             save_symbol_ohlcv_cache(
                                 exchange,
@@ -1849,8 +1939,9 @@ async def fetch_dynamic_ohlcv_for_symbol(
             return final_fast, label_fast
 
     async def _quote_task() -> tuple[dict[str, Any] | None, str]:
-        # If warm board quote already includes real volume (or off-market warm quote), use it immediately
-        if live_quote is not None and (float(live_quote.get("volume") or 0) > 0 or not session["is_live"]):
+        # If warm board holds a synced live/closing quote with real volume (or off-market), use it immediately
+        has_synced_quote = live_quote is not None and float(live_quote.get("updated_ts") or 0.0) > 0.0
+        if has_synced_quote and (float(live_quote.get("volume") or 0) > 0 or not session["is_live"]):
             return live_quote, quote_source
         if exchange == "CSE":
             direct_cse = await scrape_direct_exchange_quote(symbol, "CSE")
@@ -1860,12 +1951,12 @@ async def fetch_dynamic_ohlcv_for_symbol(
         direct_dse = await scrape_new_dse_company_quote(symbol)
         if direct_dse:
             return direct_dse
-        if live_quote is not None:
-            return live_quote, quote_source
         board_df = await get_dynamic_dse_board()
         q = _extract_quote_from_board(board_df, symbol)
         if q:
             return q, f"DSE {session_tag} Board"
+        if live_quote is not None:
+            return live_quote, quote_source
         return None, ""
 
     # Phase 1: Run history fetch + live/closing quote fetch concurrently (strict 4s upstream cap)
@@ -1917,16 +2008,31 @@ async def fetch_and_analyze_stock(symbol: str, exchange: str) -> dict[str, Any] 
     session = get_bd_market_session()
     cache_key = f"analyze:{exchange}:{symbol}"
     cached = cache_get(cache_key)
+    warm_quote = _get_warm_lookup_quote(exchange, symbol)
     if cached:
-        out = dict(cached)
-        out["session"] = session
-        return out
+        warm_price = round(_parse_float(warm_quote.get("close") or warm_quote.get("ltp")), 2) if warm_quote else 0.0
+        cached_price = round(_parse_float(cached.get("current_price")), 2)
+        warm_ts = float(warm_quote.get("updated_ts") or 0.0) if warm_quote else 0.0
+        cached_ts = float(cached.get("_cached_ts") or 0.0)
+        price_stale = warm_price > 0 and abs(warm_price - cached_price) > 1e-4
+        board_newer = max(warm_ts, _WARM_LOOKUP_UPDATED_TS) > cached_ts > 0
+        if not price_stale and not board_newer:
+            out = {k: v for k, v in cached.items() if k != "_cached_ts"}
+            out["session"] = session
+            return out
+        _TTL_CACHE.pop(cache_key, None)
 
     fetched = await fetch_dynamic_ohlcv_for_symbol(symbol, exchange)
     if fetched is None:
         return None
 
     df, source_label = fetched
+    # Re-check warm board in case a sync completed while OHLCV was being fetched
+    latest_warm = _get_warm_lookup_quote(exchange, symbol)
+    if latest_warm:
+        merged_df = _merge_quote_into_df(df, latest_warm)
+        if merged_df is not None and len(merged_df) > 0:
+            df = merged_df
     result = analyze_ohlcv_dataframe(symbol, exchange, df, source_label=source_label)
     if AI_API_KEY:
         try:
@@ -1939,7 +2045,8 @@ async def fetch_and_analyze_stock(symbol: str, exchange: str) -> dict[str, Any] 
     else:
         result["ai_analysis_bn"] = build_deterministic_bangla_advice(result)
     result["session"] = session
-    cache_set(cache_key, result, ttl_seconds=180 if session["is_live"] else 600)
+    cache_entry = {**result, "_cached_ts": time.time()}
+    cache_set(cache_key, cache_entry, ttl_seconds=180 if session["is_live"] else 600)
     return result
 
 
@@ -2467,6 +2574,7 @@ async def cron_sync_market(
     if force:
         _TTL_CACHE.pop("market_live", None)
         _TTL_CACHE.pop("top_picks_live", None)
+        _invalidate_analysis_ttl_cache()
 
     counts = await refresh_warm_symbol_lookup(force=force)
     market_live, picks_payload = await asyncio.gather(
