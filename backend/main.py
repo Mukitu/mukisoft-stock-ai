@@ -10,6 +10,7 @@ import asyncio
 import base64
 import datetime as dt
 import hashlib
+import hmac
 import io
 import ipaddress
 import json
@@ -28,41 +29,77 @@ from urllib.parse import quote, urlparse
 
 import httpx
 import pandas as pd
-from bdshare import get_basic_historical_data, get_current_trade_data, get_market_info
 from bs4 import BeautifulSoup
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
-from pypdf import PdfReader
 
-from quant_engine import (
-    MIN_STRONG_BUY_PRICE,
-    MIN_STRONG_BUY_VOTES,
-    analyze_ohlcv_dataframe,
-    build_manual_ohlcv_frame,
-    compute_real_buy_score,
-    get_bd_market_session,
-    get_bst_now,
-    get_market_cycle_key,
-    rank_active_market_candidates,
-    select_genuine_top_picks,
-)
-from quota_store import (
-    FREE_QUOTA_LIMIT,
-    check_and_consume_quota,
-    claim_subscriber_session_record,
-    extract_client_ip,
-    get_quota_status,
-    is_subscriber_revoked,
-    revoke_subscriber_session_record,
-    verify_subscriber_session_record,
-)
+try:
+    from pypdf import PdfReader
+except ImportError:
+    PdfReader = None  # type: ignore[assignment]
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("mukisoft.api")
 
+# Must be set before importing bdshare so bdshare.util.vars.DSE_SOURCE picks it up at import time
 os.environ.setdefault("BDSHARE_SOURCE", "new")
+
+try:
+    from bdshare import get_basic_historical_data, get_current_trade_data, get_market_info
+except Exception as exc:
+    logger.warning("bdshare unavailable at startup, using direct exchange scrapers: %s", exc)
+    get_basic_historical_data = None  # type: ignore[assignment]
+    get_current_trade_data = None  # type: ignore[assignment]
+    get_market_info = None  # type: ignore[assignment]
+
+try:
+    from backend.quant_engine import (
+        MIN_STRONG_BUY_PRICE,
+        MIN_STRONG_BUY_VOTES,
+        analyze_ohlcv_dataframe,
+        build_manual_ohlcv_frame,
+        compute_real_buy_score,
+        get_bd_market_session,
+        get_bst_now,
+        get_market_cycle_key,
+        rank_active_market_candidates,
+        select_genuine_top_picks,
+    )
+    from backend.quota_store import (
+        FREE_QUOTA_LIMIT,
+        check_and_consume_quota,
+        claim_subscriber_session_record,
+        extract_client_ip,
+        get_quota_status,
+        is_subscriber_revoked,
+        revoke_subscriber_session_record,
+        verify_subscriber_session_record,
+    )
+except ImportError:
+    from quant_engine import (
+        MIN_STRONG_BUY_PRICE,
+        MIN_STRONG_BUY_VOTES,
+        analyze_ohlcv_dataframe,
+        build_manual_ohlcv_frame,
+        compute_real_buy_score,
+        get_bd_market_session,
+        get_bst_now,
+        get_market_cycle_key,
+        rank_active_market_candidates,
+        select_genuine_top_picks,
+    )
+    from quota_store import (
+        FREE_QUOTA_LIMIT,
+        check_and_consume_quota,
+        claim_subscriber_session_record,
+        extract_client_ip,
+        get_quota_status,
+        is_subscriber_revoked,
+        revoke_subscriber_session_record,
+        verify_subscriber_session_record,
+    )
 
 BASE_DIR = Path(__file__).resolve().parent
 DAILY_CACHE_FILE = BASE_DIR / "daily_picks_cache.json"
@@ -74,7 +111,14 @@ MARKET_LIVE_CACHE_FILE = BASE_DIR / "market_live_cache.json"
 AI_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 BDAPPS_API_BASE = os.getenv("BDAPPS_API_BASE", "https://www.stock.skillproof.top").strip().rstrip("/")
 ALLOWED_BDAPPS_HOSTS = {"www.stock.skillproof.top", "stock.skillproof.top", "skillproof.top", "www.skillproof.top"}
-ALLOWED_EXCHANGE_HOSTS = {"www.dsebd.org", "dsebd.org", "www.cse.com.bd", "cse.com.bd"}
+ALLOWED_EXCHANGE_HOSTS = {
+    "www.dsebd.org",
+    "dsebd.org",
+    "dse.com.bd",
+    "www.dse.com.bd",
+    "www.cse.com.bd",
+    "cse.com.bd",
+}
 BD_MOBILE_REGEX = re.compile(r"^\+?8801[3-9][0-9]{8}$")
 SESSION_TOKEN_REGEX = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
@@ -1122,6 +1166,8 @@ def _merge_quote_into_df(
 
 
 def _fetch_bdshare_history_sync(symbol: str) -> pd.DataFrame | None:
+    if get_basic_historical_data is None:
+        return None
     try:
         end_date = get_bst_now().date()
         start_date = end_date - dt.timedelta(days=125)
@@ -1136,6 +1182,8 @@ def _fetch_bdshare_history_sync(symbol: str) -> pd.DataFrame | None:
 
 
 def _fetch_bdshare_board_sync() -> pd.DataFrame | None:
+    if get_current_trade_data is None:
+        return None
     try:
         df = get_current_trade_data()
         if df is not None and len(df) > 0:
@@ -1148,12 +1196,61 @@ def _fetch_bdshare_board_sync() -> pd.DataFrame | None:
 async def scrape_dse_latest_board() -> pd.DataFrame | None:
     """
     Dynamically scrapes DSE's official latest share price board (works 24/7 including off-market).
-    Supports both the new Next.js dsebd.org SSR ticker JSON and legacy HTML table fallback.
+    Supports DSE live JSON API, Next.js dsebd.org SSR ticker JSON, and legacy HTML table fallback.
     """
     if _http_client is None:
         return None
 
-    # 1. Primary fast SSR ticker tape from https://www.dsebd.org/ (<1s, valid TLS)
+    # 1. Direct DSE live JSON prices API (includes open/high/low/close/ycp/volume)
+    api_url = "https://dse.com.bd/api/live/prices"
+    if _is_allowlisted_exchange_url(api_url):
+        try:
+            resp = await _http_client.get(
+                api_url,
+                headers={**HTTP_HEADERS, "Accept": "application/json, text/plain, */*"},
+                timeout=UPSTREAM_HTTP_TIMEOUT,
+            )
+            if resp.status_code == 200 and resp.text:
+                data = resp.json()
+                cols = data.get("cols") if isinstance(data, dict) else None
+                rows = data.get("rows") if isinstance(data, dict) else None
+                if isinstance(cols, list) and isinstance(rows, list) and rows:
+                    rows_api: list[dict[str, Any]] = []
+                    for values in rows:
+                        if not isinstance(values, list):
+                            continue
+                        rec = dict(zip(cols, values))
+                        board = str(rec.get("board") or "").strip().upper()
+                        if board and board != "PUBLIC":
+                            continue
+                        sym = str(rec.get("code") or "").strip().upper()
+                        if not SYMBOL_REGEX.match(sym):
+                            continue
+                        ltp = _parse_float(rec.get("ltp"))
+                        close_p = _parse_float(rec.get("close"))
+                        ycp = _parse_float(rec.get("ycp"))
+                        price = ltp if ltp > 0 else (close_p if close_p > 0 else ycp)
+                        if price <= 0:
+                            continue
+                        ycp_val = ycp if ycp > 0 else price
+                        high_p = _parse_float(rec.get("high")) or max(price, ycp_val)
+                        low_p = _parse_float(rec.get("low")) or min(price, ycp_val)
+                        rows_api.append({
+                            "symbol": sym,
+                            "ltp": price,
+                            "high": max(high_p, price),
+                            "low": min(low_p, price) if low_p > 0 else min(price, ycp_val),
+                            "close": close_p if close_p > 0 else price,
+                            "ycp": ycp_val,
+                            "value": _parse_float(rec.get("value")),
+                            "volume": _parse_float(rec.get("volume")),
+                        })
+                    if len(rows_api) >= 50:
+                        return pd.DataFrame(rows_api)
+        except Exception as exc:
+            logger.debug("DSE live JSON prices board fetch failed: %s", exc)
+
+    # 2. Primary fast SSR ticker tape from https://www.dsebd.org/ (<1s, valid TLS)
     home_url = "https://www.dsebd.org/"
     if _is_allowlisted_exchange_url(home_url):
         try:
@@ -1161,7 +1258,7 @@ async def scrape_dse_latest_board() -> pd.DataFrame | None:
             if resp.status_code == 200 and resp.text:
                 unesc = resp.text.replace('\\"', '"')
                 matches = re.findall(
-                    r'"code":"([A-Z0-9&().-]{1,20})","price":"([0-9.,]+)","change":([-0-9.]+),"delta":([-0-9.]+)',
+                    r'"code"\s*:\s*"([A-Z0-9&().-]{1,20})"\s*,\s*"price"\s*:\s*"?([0-9.,]+)"?\s*,\s*"change"\s*:\s*"?([-0-9.]+)"?\s*,\s*"delta"\s*:\s*"?([-0-9.]+)"?',
                     unesc,
                 )
                 rows_new: list[dict[str, Any]] = []
@@ -1410,12 +1507,14 @@ async def scrape_cse_board_map() -> dict[str, dict[str, Any]]:
             if price <= 0:
                 continue
             ycp_val = ycp if ycp > 0 else price
+            final_open = open_p if open_p > 0 else ycp_val
+            low_candidates = [x for x in (low_p, final_open, price) if x > 0]
             board_map[sym] = {
                 "date": today_iso,
                 "ltp": price,
-                "open": open_p if open_p > 0 else ycp_val,
-                "high": max(high_p, price),
-                "low": min(low_p, price) if low_p > 0 else price,
+                "open": final_open,
+                "high": max(high_p, final_open, price),
+                "low": min(low_candidates) if low_candidates else price,
                 "close": price,
                 "ycp": ycp_val,
                 "change_pct": round(((price - ycp_val) / ycp_val) * 100.0, 2) if ycp_val > 0 else 0.0,
@@ -1515,13 +1614,13 @@ async def scrape_new_dse_company_quote(symbol: str) -> tuple[dict[str, Any], str
             m = re.search(pattern, unesc)
             return _parse_float(m.group(1)) if m else 0.0
 
-        last_price = _json_num(r'"lastPrice":([0-9.]+)')
-        close_p = _json_num(r'"close":([0-9.]+),"trades"') or _json_num(r'"close":([0-9.]+)')
-        prev_close = _json_num(r'"prevClose":([0-9.]+)')
-        open_p = _json_num(r'"open":([0-9.]+),"high"') or _json_num(r'"open":([0-9.]+)')
-        high_p = _json_num(r'"open":[0-9.]+,"high":([0-9.]+)') or _json_num(r'"high":([0-9.]+)')
-        low_p = _json_num(r'"high":[0-9.]+,"low":([0-9.]+)') or _json_num(r'"low":([0-9.]+)')
-        vol = _json_num(r'"volume":([0-9.]+),"trades"') or _json_num(r'"volume":([0-9.]+)')
+        last_price = _json_num(r'"lastPrice"\s*:\s*"?([0-9.,]+)"?')
+        close_p = _json_num(r'"close"\s*:\s*"?([0-9.,]+)"?\s*,\s*"trades"') or _json_num(r'"close"\s*:\s*"?([0-9.,]+)"?')
+        prev_close = _json_num(r'"prevClose"\s*:\s*"?([0-9.,]+)"?')
+        open_p = _json_num(r'"open"\s*:\s*"?([0-9.,]+)"?\s*,\s*"high"') or _json_num(r'"open"\s*:\s*"?([0-9.,]+)"?')
+        high_p = _json_num(r'"open"\s*:\s*"?[0-9.,]+"?\s*,\s*"high"\s*:\s*"?([0-9.,]+)"?') or _json_num(r'"high"\s*:\s*"?([0-9.,]+)"?')
+        low_p = _json_num(r'"high"\s*:\s*"?[0-9.,]+"?\s*,\s*"low"\s*:\s*"?([0-9.,]+)"?') or _json_num(r'"low"\s*:\s*"?([0-9.,]+)"?')
+        vol = _json_num(r'"volume"\s*:\s*"?([0-9.,]+)"?\s*,\s*"trades"') or _json_num(r'"volume"\s*:\s*"?([0-9.,]+)"?')
 
         final_close = last_price if last_price > 0 else (close_p if close_p > 0 else prev_close)
         if final_close <= 0:
@@ -2033,6 +2132,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
         if _http_client is not None:
             await _http_client.aclose()
 
@@ -2095,6 +2195,8 @@ def _is_valid_ds30_value(val: float) -> bool:
 
 def _extract_bdshare_indices_sync() -> tuple[str, str, str] | None:
     """Safely extracts DSEX & DS30 from bdshare.get_market_info() by column name & numeric range."""
+    if get_market_info is None:
+        return None
     try:
         mkt = get_market_info()
         if mkt is None or len(mkt) == 0:
@@ -2344,6 +2446,49 @@ async def get_dynamic_top_picks() -> dict[str, Any]:
     return await compute_daily_top_picks(force_refresh=False)
 
 
+@app.get("/api/cron/sync-market")
+async def cron_sync_market(
+    request: Request,
+    force: bool = Query(default=True),
+) -> dict[str, Any]:
+    """Synchronizes live/closing DSE & CSE board quotes, market indices, and daily top picks."""
+    cron_secret = os.getenv("CRON_SECRET", "").strip()
+    if cron_secret:
+        auth_header = request.headers.get("authorization", "")
+        bearer_token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+        provided = (
+            bearer_token
+            or request.headers.get("x-cron-secret", "").strip()
+            or (request.query_params.get("secret") or "").strip()
+        )
+        if not provided or not hmac.compare_digest(provided, cron_secret):
+            raise HTTPException(status_code=401, detail="Unauthorized cron sync request.")
+
+    if force:
+        _TTL_CACHE.pop("market_live", None)
+        _TTL_CACHE.pop("top_picks_live", None)
+
+    counts = await refresh_warm_symbol_lookup(force=force)
+    market_live, picks_payload = await asyncio.gather(
+        get_live_ticker(),
+        compute_daily_top_picks(force_refresh=force),
+    )
+
+    return {
+        "status": "ok",
+        "synced_at_bst": get_bst_now().strftime("%d %b %Y, %I:%M %p"),
+        "counts": counts,
+        "market_live": {
+            "status": market_live.get("status"),
+            "dsex": market_live.get("dsex"),
+            "ds30": market_live.get("ds30"),
+            "updated": market_live.get("updated"),
+        },
+        "top_picks_count": len(picks_payload.get("picks", [])),
+        "session": picks_payload.get("session"),
+    }
+
+
 @app.post("/api/free-quota")
 async def free_quota_check(
     request: Request,
@@ -2460,6 +2605,8 @@ async def analyze_document(
         detected_mime = _validate_upload_bytes(f.filename or "file", (f.content_type or "").lower(), raw_bytes)
 
         if detected_mime == "application/pdf":
+            if PdfReader is None:
+                raise HTTPException(status_code=503, detail="PDF পার্সার বর্তমানে উপলব্ধ নয়।")
             reader = PdfReader(io.BytesIO(raw_bytes))
             matched = []
             for page in reader.pages[:25]:
