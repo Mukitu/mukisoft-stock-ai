@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Exchange, ManualStockPayload, StockAnalysis } from '../types/market';
 import {
+  DataUnavailableError,
   StockNotFoundError,
   analyzeDocuments,
   analyzeManualStock,
@@ -142,17 +143,23 @@ export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = t
     enabled: enabled && cleanSym.length > 0,
     staleTime: 180_000,
     retry: (failureCount, error) => {
-      if (error instanceof QuotaExceededError || error instanceof StockNotFoundError) {
+      if (
+        error instanceof QuotaExceededError ||
+        error instanceof StockNotFoundError ||
+        error instanceof DataUnavailableError
+      ) {
         return false;
       }
-      return failureCount < 3;
+      return failureCount < 2;
     },
     retryDelay: (attemptIndex) => Math.min(5_000, 2_500 + attemptIndex * 1_500),
   });
 
-  // Never show cached data if the user hit the free quota limit
+  // Never show cached data if the user hit the free quota limit or live data is unavailable
   const effectiveData =
-    liveQuery.error instanceof QuotaExceededError
+    liveQuery.error instanceof QuotaExceededError ||
+    liveQuery.error instanceof DataUnavailableError ||
+    liveQuery.error instanceof StockNotFoundError
       ? undefined
       : liveQuery.data || edgeCachedData;
 

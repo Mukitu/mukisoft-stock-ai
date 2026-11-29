@@ -63,6 +63,7 @@ try:
         compute_real_buy_score,
         get_bd_market_session,
         get_bst_now,
+        get_locked_trading_date,
         get_market_cycle_key,
         rank_active_market_candidates,
         select_genuine_top_picks,
@@ -86,6 +87,7 @@ except ImportError:
         compute_real_buy_score,
         get_bd_market_session,
         get_bst_now,
+        get_locked_trading_date,
         get_market_cycle_key,
         rank_active_market_candidates,
         select_genuine_top_picks,
@@ -126,6 +128,9 @@ SYMBOL_REGEX = re.compile(r"^[A-Z0-9&().-]{1,20}$")
 MAX_UPLOAD_FILES = 5
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB per file
 UPSTREAM_HTTP_TIMEOUT = 4.0  # Strict 4s cap on all live upstream HTTP / bdshare calls
+DATA_UNAVAILABLE_BN = (
+    "সর্বশেষ মার্কেট ডেটা এই মুহূর্তে পাওয়া যায়নি—সঠিক বিশ্লেষণের জন্য নিচে বর্তমান দর বা OHLCV ইনপুট দিন"
+)
 ALLOWED_MIME_TYPES = {"application/pdf", "image/png", "image/jpeg", "image/webp"}
 HTTP_HEADERS = {
     "User-Agent": (
@@ -264,15 +269,21 @@ def validate_symbol(raw_symbol: str) -> str:
 class ManualStockInput(BaseModel):
     symbol: str = Field(..., min_length=1, max_length=20)
     exchange: Literal["DSE", "CSE"] = "DSE"
-    open_price: float = Field(..., gt=0, le=1_000_000)
-    high_price: float = Field(..., gt=0, le=1_000_000)
-    low_price: float = Field(..., gt=0, le=1_000_000)
+    open_price: float = Field(default=0.0, ge=0, le=1_000_000)
+    high_price: float = Field(default=0.0, ge=0, le=1_000_000)
+    low_price: float = Field(default=0.0, ge=0, le=1_000_000)
     close_price: float = Field(..., gt=0, le=1_000_000)
     yesterday_close: float = Field(default=0.0, ge=0, le=1_000_000)
     volume: float = Field(default=100_000.0, ge=0, le=10_000_000_000)
 
     @model_validator(mode="after")
     def check_price_bounds(self) -> "ManualStockInput":
+        if self.open_price <= 0:
+            self.open_price = self.yesterday_close if self.yesterday_close > 0 else self.close_price
+        if self.high_price <= 0:
+            self.high_price = max(self.open_price, self.close_price)
+        if self.low_price <= 0:
+            self.low_price = min(self.open_price, self.close_price)
         if self.low_price > self.high_price:
             raise ValueError("Day's Low cannot exceed Day's High.")
         if self.close_price < self.low_price or self.close_price > self.high_price:
@@ -980,6 +991,8 @@ def _seed_cache_from_edge_ml_snapshot() -> None:
         seeded_quotes = 0
         seeded_ohlcv = 0
         today_iso = str(raw.get("trading_date") or get_bst_now().date().isoformat())[:10]
+        locked_date_iso = get_locked_trading_date().isoformat()
+        is_locked_cycle = today_iso >= locked_date_iso
         with _WARM_LOOKUP_LOCK:
             for key, item in analyses.items():
                 if not isinstance(item, dict):
@@ -1005,6 +1018,7 @@ def _seed_cache_from_edge_ml_snapshot() -> None:
                         "change_pct": chg_pct,
                         "volume": _parse_float(item.get("volume")),
                         "updated_ts": 0.0,
+                        "is_locked_cycle": is_locked_cycle,
                     }
                     seeded_quotes += 1
                 history = item.get("chart_history")
@@ -1065,6 +1079,8 @@ def _save_warm_symbol_lookup_to_disk() -> None:
             payload = {
                 "updated_ts": _WARM_LOOKUP_UPDATED_TS,
                 "updated_at_bst": get_bst_now().strftime("%d %b %Y, %I:%M %p"),
+                "cycle_key": get_market_cycle_key(),
+                "locked_date": get_locked_trading_date().isoformat(),
                 "DSE": dict(_WARM_SYMBOL_LOOKUP["DSE"]),
                 "CSE": dict(_WARM_SYMBOL_LOOKUP["CSE"]),
             }
@@ -1080,12 +1096,23 @@ def _get_warm_lookup_quote(exchange: str, symbol: str) -> dict[str, Any] | None:
     with _WARM_LOOKUP_LOCK:
         exch_map = _WARM_SYMBOL_LOOKUP.get(exchange, {})
         quote = exch_map.get(symbol)
+        dse_quote = _WARM_SYMBOL_LOOKUP.get("DSE", {}).get(symbol)
+        if exchange == "CSE":
+            if not quote:
+                return dict(dse_quote) if dse_quote else None
+            cse_vol = _parse_float(quote.get("volume"))
+            cse_ts = float(quote.get("updated_ts") or 0.0)
+            dse_ts = float(dse_quote.get("updated_ts") or 0.0) if dse_quote else 0.0
+            # Cross-sync CSE with verified DSE price whenever CSE has no fresh trade or DSE is newer
+            if dse_quote and (
+                bool(quote.get("untraded_today"))
+                or cse_vol <= 0
+                or dse_ts > cse_ts
+            ):
+                return {**dse_quote, "parity_synced": True, "parity_source": "DSE"}
+            return dict(quote)
         if quote:
             return dict(quote)
-        if exchange == "CSE":
-            dse_quote = _WARM_SYMBOL_LOOKUP.get("DSE", {}).get(symbol)
-            if dse_quote:
-                return dict(dse_quote)
     return None
 
 
@@ -1499,44 +1526,94 @@ async def scrape_dse_day_end_archive(symbol: str) -> pd.DataFrame | None:
     return None
 
 
-async def scrape_cse_board_map() -> dict[str, dict[str, Any]]:
-    """Dynamically scrapes full CSE current price lookup map (timeout=4s)."""
-    if _http_client is None:
-        return {}
-    cached_cse = cache_get("cse_board_map")
-    if isinstance(cached_cse, dict) and cached_cse:
-        return cached_cse
+def _parse_cse_board_html(html: str, today_iso: str) -> dict[str, dict[str, Any]]:
+    """
+    Parses CSE current share price tables dynamically using header column matching
+    with positional fallback. Skips untraded/stale rows (vol <= 0) so DSE parity
+    cross-sync supplies the verified latest closing price instead of stale YCP.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    board_map: dict[str, dict[str, Any]] = {}
+    now_ts = time.time()
 
-    url = "https://www.cse.com.bd/market/current_price"
-    if not _is_allowlisted_exchange_url(url):
-        return {}
+    for table in soup.find_all("table"):
+        sym_idx: int | None = None
+        ltp_idx: int | None = None
+        open_idx: int | None = None
+        high_idx: int | None = None
+        low_idx: int | None = None
+        ycp_idx: int | None = None
+        close_idx: int | None = None
+        vol_idx: int | None = None
 
-    try:
-        resp = await _http_client.get(url, headers=HTTP_HEADERS, timeout=UPSTREAM_HTTP_TIMEOUT)
-        if resp.status_code != 200 or not resp.text:
-            return {}
-        soup = BeautifulSoup(resp.text, "html.parser")
-        today_iso = get_bst_now().date().isoformat()
-        board_map: dict[str, dict[str, Any]] = {}
-        for tr in soup.find_all("tr"):
-            cells = [
-                re.sub(r"\s+", "", td.get_text("", strip=True)) if idx == 1 else td.get_text(" ", strip=True)
-                for idx, td in enumerate(tr.find_all("td"))
-            ]
-            if len(cells) < 8:
+        header_rows = table.find_all("tr")
+        for hdr_tr in header_rows[:3]:
+            ths = [th.get_text(" ", strip=True).lower() for th in hdr_tr.find_all("th")]
+            if len(ths) < 5:
                 continue
-            sym = cells[1].strip().upper()
-            if not SYMBOL_REGEX.match(sym):
+            for idx, col in enumerate(ths):
+                if sym_idx is None and any(k in col for k in ("trading code", "scrip", "symbol", "company", "instrument")):
+                    sym_idx = idx
+                elif ltp_idx is None and ("ltp" in col or "last trade" in col or "last traded" in col):
+                    ltp_idx = idx
+                elif open_idx is None and "open" in col:
+                    open_idx = idx
+                elif high_idx is None and "high" in col:
+                    high_idx = idx
+                elif low_idx is None and "low" in col:
+                    low_idx = idx
+                elif ycp_idx is None and any(k in col for k in ("ycp", "yesterday", "prev")):
+                    ycp_idx = idx
+                elif close_idx is None and "close" in col and "prev" not in col and "yesterday" not in col:
+                    close_idx = idx
+                elif vol_idx is None and any(k in col for k in ("volume", "vol", "qty")):
+                    vol_idx = idx
+            if sym_idx is not None:
+                break
+
+        for tr in header_rows:
+            tds = tr.find_all("td")
+            if len(tds) < 6:
                 continue
-            ltp = _parse_float(cells[2])
-            open_p = _parse_float(cells[3])
-            high_p = _parse_float(cells[4])
-            low_p = _parse_float(cells[5])
-            ycp = _parse_float(cells[6])
-            vol = _parse_float(cells[-1])
-            price = ltp if ltp > 0 else ycp
-            if price <= 0:
+            cells = [td.get_text(" ", strip=True) for td in tds]
+
+            eff_sym_idx = sym_idx
+            if eff_sym_idx is None:
+                # Auto-detect whether column 0 is serial number (digits) or trading symbol
+                c0 = re.sub(r"\s+", "", cells[0]).upper()
+                eff_sym_idx = 1 if (c0.isdigit() and len(cells) > 1) else 0
+
+            if eff_sym_idx >= len(cells):
                 continue
+            sym = re.sub(r"\s+", "", cells[eff_sym_idx]).upper()
+            if not SYMBOL_REGEX.match(sym) or sym in {"TRADINGCODE", "SYMBOL", "SCRIP", "SL", "COMPANY"}:
+                continue
+
+            # Positional fallback relative to symbol column
+            base = eff_sym_idx
+            if len(cells) >= base + 7:
+                ltp = _parse_float(cells[ltp_idx]) if ltp_idx is not None and ltp_idx < len(cells) else _parse_float(cells[base + 1])
+                open_p = _parse_float(cells[open_idx]) if open_idx is not None and open_idx < len(cells) else _parse_float(cells[base + 2])
+                high_p = _parse_float(cells[high_idx]) if high_idx is not None and high_idx < len(cells) else _parse_float(cells[base + 3])
+                low_p = _parse_float(cells[low_idx]) if low_idx is not None and low_idx < len(cells) else _parse_float(cells[base + 4])
+                ycp = _parse_float(cells[ycp_idx]) if ycp_idx is not None and ycp_idx < len(cells) else _parse_float(cells[base + 5])
+                close_p = _parse_float(cells[close_idx]) if close_idx is not None and close_idx < len(cells) else 0.0
+                vol = _parse_float(cells[vol_idx]) if vol_idx is not None and vol_idx < len(cells) else _parse_float(cells[-1])
+            else:
+                ltp = _parse_float(cells[ltp_idx]) if ltp_idx is not None and ltp_idx < len(cells) else _parse_float(cells[base + 1])
+                open_p = _parse_float(cells[open_idx]) if open_idx is not None and open_idx < len(cells) else 0.0
+                high_p = _parse_float(cells[high_idx]) if high_idx is not None and high_idx < len(cells) else 0.0
+                low_p = _parse_float(cells[low_idx]) if low_idx is not None and low_idx < len(cells) else 0.0
+                ycp = _parse_float(cells[ycp_idx]) if ycp_idx is not None and ycp_idx < len(cells) else 0.0
+                close_p = _parse_float(cells[close_idx]) if close_idx is not None and close_idx < len(cells) else 0.0
+                vol = _parse_float(cells[vol_idx]) if vol_idx is not None and vol_idx < len(cells) else _parse_float(cells[-1])
+
+            # Only accept CSE rows with an active/fresh trade (vol > 0 and ltp/close > 0)
+            # Untraded CSE symbols are cross-synced with DSE's verified closing price
+            price = ltp if ltp > 0 else close_p
+            if price <= 0 or vol <= 0:
+                continue
+
             ycp_val = ycp if ycp > 0 else price
             final_open = open_p if open_p > 0 else ycp_val
             low_candidates = [x for x in (low_p, final_open, price) if x > 0]
@@ -1550,13 +1627,49 @@ async def scrape_cse_board_map() -> dict[str, dict[str, Any]]:
                 "ycp": ycp_val,
                 "change_pct": round(((price - ycp_val) / ycp_val) * 100.0, 2) if ycp_val > 0 else 0.0,
                 "volume": vol,
-                "updated_ts": time.time(),
+                "updated_ts": now_ts,
             }
-        if board_map:
-            cache_set("cse_board_map", board_map, ttl_seconds=300)
-            return board_map
-    except Exception as exc:
-        logger.debug("CSE current price board scrape failed: %s", exc)
+
+    return board_map
+
+
+async def scrape_cse_board_map() -> dict[str, dict[str, Any]]:
+    """Dynamically scrapes full CSE current share price map across official CSE endpoints."""
+    if _http_client is None:
+        return {}
+    cached_cse = cache_get("cse_board_map")
+    if isinstance(cached_cse, dict) and cached_cse:
+        return cached_cse
+
+    session = get_bd_market_session()
+    ttl = 180 if session["is_live"] else 900
+    today_iso = get_locked_trading_date().isoformat() if not session["is_live"] else get_bst_now().date().isoformat()
+    cse_headers = {**HTTP_HEADERS, "Referer": "https://www.cse.com.bd/"}
+    cse_urls = [
+        "https://www.cse.com.bd/market/current_share_price",
+        "https://www.cse.com.bd/market/current_price",
+        "https://cse.com.bd/market/current_share_price",
+        "https://cse.com.bd/market/current_price",
+    ]
+
+    for url in cse_urls:
+        if not _is_allowlisted_exchange_url(url):
+            continue
+        try:
+            resp = await _http_client.get(
+                url,
+                headers=cse_headers,
+                timeout=max(UPSTREAM_HTTP_TIMEOUT, 8.0),
+            )
+            if resp.status_code != 200 or not resp.text:
+                continue
+            board_map = _parse_cse_board_html(resp.text, today_iso)
+            if board_map:
+                cache_set("cse_board_map", board_map, ttl_seconds=ttl)
+                logger.info("CSE board scrape succeeded from %s (%d active symbols)", url, len(board_map))
+                return board_map
+        except Exception as exc:
+            logger.debug("CSE board scrape failed on %s: %s", url, exc)
     return {}
 
 
@@ -1640,12 +1753,21 @@ async def refresh_warm_symbol_lookup(force: bool = False) -> dict[str, int]:
         bd_q = bd_map.get(sym)
         if bd_q and _parse_float(bd_q.get("volume")) <= 0 and _parse_float(scraped_q.get("volume")) > 0:
             dse_map[sym] = scraped_q
+    session = get_bd_market_session()
+    board_ttl = 180 if session["is_live"] else 900
     if isinstance(bd_df, pd.DataFrame) and len(bd_df) > 0:
-        cache_set("dse_board_df", bd_df, ttl_seconds=300)
+        cache_set("dse_board_df", bd_df, ttl_seconds=board_ttl)
     elif isinstance(scraped_dse_df, pd.DataFrame) and len(scraped_dse_df) > 0:
-        cache_set("dse_board_df", scraped_dse_df, ttl_seconds=300)
+        cache_set("dse_board_df", scraped_dse_df, ttl_seconds=board_ttl)
 
-    cse_clean = cse_map if isinstance(cse_map, dict) else {}
+    cse_clean: dict[str, dict[str, Any]] = dict(cse_map) if isinstance(cse_map, dict) else {}
+
+    # CSE <-> DSE Parity: if a symbol on CSE has no fresh trade (vol <= 0 or missing),
+    # cross-sync with the verified DSE latest live/closing price so CSE never serves stale quotes.
+    for sym, dse_q in dse_map.items():
+        cse_q = cse_clean.get(sym)
+        if not cse_q or _parse_float(cse_q.get("volume")) <= 0 or _parse_float(cse_q.get("close")) <= 0:
+            cse_clean[sym] = {**dse_q, "parity_synced": True, "parity_source": "DSE"}
 
     updated = False
     with _WARM_LOOKUP_LOCK:
@@ -1655,6 +1777,12 @@ async def refresh_warm_symbol_lookup(force: bool = False) -> dict[str, int]:
         if cse_clean:
             _WARM_SYMBOL_LOOKUP["CSE"].update(cse_clean)
             updated = True
+        elif _WARM_SYMBOL_LOOKUP["DSE"]:
+            # Even if live DSE fetch failed, cross-sync any missing/untraded CSE entries from DSE
+            for sym, dse_q in _WARM_SYMBOL_LOOKUP["DSE"].items():
+                cse_q = _WARM_SYMBOL_LOOKUP["CSE"].get(sym)
+                if not cse_q or _parse_float(cse_q.get("volume")) <= 0:
+                    _WARM_SYMBOL_LOOKUP["CSE"][sym] = {**dse_q, "parity_synced": True, "parity_source": "DSE"}
         if updated:
             _WARM_LOOKUP_UPDATED_TS = time.time()
 
@@ -1848,32 +1976,57 @@ async def scrape_direct_exchange_quote(symbol: str, exchange: str) -> tuple[dict
     return None
 
 
+def _is_verified_quote_for_session(
+    quote: dict[str, Any] | None,
+    session: dict[str, Any],
+) -> bool:
+    """
+    Returns True only when a quote is verified from a live/closing exchange sync
+    within the active Asia/Dhaka session window, or belongs to the active locked
+    3:05 PM BST cycle (never unverified stale static data).
+    """
+    if not quote or _parse_float(quote.get("close") or quote.get("ltp")) <= 0:
+        return False
+    updated_ts = float(quote.get("updated_ts") or 0.0)
+    if session["is_live"]:
+        return updated_ts > 0.0 and (time.time() - updated_ts) <= 600.0
+    if updated_ts > 0.0:
+        return True
+    return bool(quote.get("is_locked_cycle"))
+
+
 async def fetch_dynamic_ohlcv_for_symbol(
     symbol: str,
     exchange: str,
 ) -> tuple[pd.DataFrame, str] | None:
     """
-    100% Dynamic 24/7 Parallel Multi-Source OHLCV Pipeline with Warm Symbol Lookup:
-      - Fast Path (<50ms): Warm board lookup quote + persisted 90D OHLCV disk cache
-      - Off-Market Warm Quote Path (<1.0s): Any DSE/CSE ticker in warm board responds immediately,
-        while 90D history is bounded to 0.9s inline + warmed asynchronously to disk
+    100% Dynamic 24/7 Parallel Multi-Source OHLCV Pipeline with Verified-Only Policy:
+      - Fast Path (<50ms): Verified warm board quote + persisted 90D OHLCV disk cache
       - Live/Cold Phase 1 (<4.0s cap): Parallel bdshare 90D OHLCV + Direct DSE/CSE quote
       - Phase 2 (Fallback only if needed): DSE Day-End Archive + direct company scraper
-    Works 24/7 for ANY listed DSE or CSE ticker with zero static/hardcoded prices.
+      - Never serves stale static snapshots if verified live/closing data is unavailable.
     """
     session = get_bd_market_session()
     session_tag = "Live" if session["is_live"] else "Latest Closing"
 
     hist_df: pd.DataFrame | None = None
     source_parts: list[str] = []
-    live_quote: dict[str, Any] | None = _get_warm_lookup_quote(exchange, symbol)
+    warm_candidate: dict[str, Any] | None = _get_warm_lookup_quote(exchange, symbol)
+    live_quote: dict[str, Any] | None = (
+        warm_candidate if _is_verified_quote_for_session(warm_candidate, session) else None
+    )
     quote_source = f"Official {exchange} Warm {session_tag} Board" if live_quote else ""
 
-    # 1. Check per-symbol disk cache first (when warm board holds a synced live/closing quote)
+    # 1. Check per-symbol disk cache first (ONLY when warm board holds a verified quote)
     cached_meta = load_symbol_ohlcv_cache_with_meta(exchange, symbol)
-    if cached_meta is not None and live_quote is not None and float(live_quote.get("updated_ts") or 0.0) > 0.0:
+    if cached_meta is not None and live_quote is not None:
         cached_df, cached_label, cached_ts = cached_meta
-        max_age_sec = 900 if session["is_live"] else 86_400
+        if session["is_live"]:
+            max_age_sec = 180
+        elif session.get("mode") == "WEEKEND":
+            max_age_sec = 259_200
+        else:
+            max_age_sec = 86_400
         if len(cached_df) >= 15 and cached_ts > 0 and (time.time() - cached_ts) <= max_age_sec:
             merged_fast = _merge_quote_into_df(cached_df, live_quote)
             if merged_fast is not None and len(merged_fast) > 0:
@@ -1894,10 +2047,7 @@ async def fetch_dynamic_ohlcv_for_symbol(
         except Exception:
             return None
 
-    # 2. Fast Warm-Board Fallback for ANY uncached symbol (live OR off-market):
-    #    Give bdshare 3.5s fetch window in background while bounding inline wait to 1.1s.
-    #    If slower, immediately synthesize a valid technical OHLCV series from warm_board_cache.json
-    #    so ANY searched DSE/CSE symbol returns HTTP 200 with real exchange pricing in <2 seconds.
+    # 2. Fast Warm-Board Fallback for verified uncached symbol (live OR locked off-market):
     if live_quote is not None and cached_meta is None:
         hist_task = asyncio.create_task(_bdshare_hist_task())
         done, _pending = await asyncio.wait({hist_task}, timeout=1.1)
@@ -1939,14 +2089,21 @@ async def fetch_dynamic_ohlcv_for_symbol(
             return final_fast, label_fast
 
     async def _quote_task() -> tuple[dict[str, Any] | None, str]:
-        # If warm board holds a synced live/closing quote with real volume (or off-market), use it immediately
-        has_synced_quote = live_quote is not None and float(live_quote.get("updated_ts") or 0.0) > 0.0
-        if has_synced_quote and (float(live_quote.get("volume") or 0) > 0 or not session["is_live"]):
+        if live_quote is not None and (float(live_quote.get("volume") or 0) > 0 or not session["is_live"]):
             return live_quote, quote_source
         if exchange == "CSE":
             direct_cse = await scrape_direct_exchange_quote(symbol, "CSE")
             if direct_cse:
-                return direct_cse
+                cse_q, cse_src = direct_cse
+                # If CSE quote has zero volume, check DSE live quote for parity
+                if _parse_float(cse_q.get("volume")) <= 0:
+                    dse_parity = await scrape_new_dse_company_quote(symbol)
+                    if dse_parity:
+                        return {**dse_parity[0], "parity_synced": True}, "Official DSE-CSE Parity Feed"
+                return cse_q, cse_src
+            dse_fallback = await scrape_new_dse_company_quote(symbol)
+            if dse_fallback:
+                return {**dse_fallback[0], "parity_synced": True}, "Official DSE-CSE Parity Feed"
             return live_quote, quote_source
         direct_dse = await scrape_new_dse_company_quote(symbol)
         if direct_dse:
@@ -1973,7 +2130,7 @@ async def fetch_dynamic_ohlcv_for_symbol(
     if isinstance(quote_res, tuple) and quote_res[0]:
         live_quote, quote_source = quote_res
 
-    # Phase 2: Only if missing BOTH history and quote, race remaining direct scrapers
+    # Phase 2: Only if missing BOTH history and verified quote, race remaining direct scrapers
     if hist_df is None and live_quote is None:
         direct_fallback, archive_fallback = await asyncio.gather(
             scrape_direct_exchange_quote(symbol, exchange),
@@ -1986,10 +2143,31 @@ async def fetch_dynamic_ohlcv_for_symbol(
         if isinstance(direct_fallback, tuple) and direct_fallback[0]:
             live_quote, quote_source = direct_fallback
 
-    # Enrich real quote with server-persisted real history if upstream 90D history timed out
-    if hist_df is None and cached_meta is not None:
+    # Never serve stale/unverified static history if live/closing quote fetch failed completely
+    if live_quote is None and hist_df is None:
+        return None
+
+    # Enrich verified live/closing quote with server-persisted 90D history if upstream history timed out
+    if hist_df is None and live_quote is not None and cached_meta is not None:
         hist_df, cached_label, _ts = cached_meta
         source_parts.append(cached_label)
+
+    # Update warm lookup with freshly fetched quote so subsequent calls stay synchronized
+    if live_quote is not None and float(live_quote.get("updated_ts") or 0.0) <= 0.0:
+        fresh_entry = {
+            "date": str(live_quote.get("date") or get_bst_now().date().isoformat())[:10],
+            "ltp": _parse_float(live_quote.get("close") or live_quote.get("ltp")),
+            "open": _parse_float(live_quote.get("open")),
+            "high": _parse_float(live_quote.get("high")),
+            "low": _parse_float(live_quote.get("low")),
+            "close": _parse_float(live_quote.get("close") or live_quote.get("ltp")),
+            "ycp": _parse_float(live_quote.get("ycp")),
+            "volume": _parse_float(live_quote.get("volume")),
+            "updated_ts": time.time(),
+        }
+        if fresh_entry["close"] > 0:
+            with _WARM_LOOKUP_LOCK:
+                _WARM_SYMBOL_LOOKUP[exchange][symbol] = fresh_entry
 
     # Merge fresh live/closing quote onto historical OHLCV frame
     final_df = _merge_quote_into_df(hist_df, live_quote)
@@ -2205,33 +2383,45 @@ async def lifespan(_app: FastAPI):
 
     async def prewarm_loop() -> None:
         first_run = True
+        last_locked_cycle = ""
         while True:
             try:
                 now_bst = get_bst_now()
                 session = get_bd_market_session(now_bst)
-                is_post_market_sync_window = (
+                cycle_key = get_market_cycle_key(now_bst)
+                minutes = now_bst.hour * 60 + now_bst.minute
+                is_closing_lock_window = (
                     now_bst.weekday() in {6, 0, 1, 2, 3}
-                    and (
-                        (now_bst.hour == 14 and now_bst.minute >= 38)
-                        or (now_bst.hour == 15 and now_bst.minute < 15)
-                    )
+                    and (900 <= minutes <= 920)  # 3:00 PM – 3:20 PM BST settlement & 3:05 PM lock
                 )
-                # Always keep warm symbol lookup table (380+ DSE & CSE symbols) & indices fresh
-                await refresh_warm_symbol_lookup(force=first_run or session["is_live"] or is_post_market_sync_window)
-                await get_live_ticker()
-                await compute_daily_top_picks(force_refresh=is_post_market_sync_window)
+                needs_lock_sync = is_closing_lock_window and last_locked_cycle != cycle_key
+                should_refresh = first_run or session["is_live"] or needs_lock_sync
+                if should_refresh:
+                    await refresh_warm_symbol_lookup(force=first_run or session["is_live"] or needs_lock_sync)
+                    await get_live_ticker()
+                    await compute_daily_top_picks(force_refresh=needs_lock_sync)
+                    if is_closing_lock_window and minutes >= 905:
+                        last_locked_cycle = cycle_key
                 first_run = False
             except Exception as exc:
                 logger.warning("Prewarm task iteration failed: %s", exc)
 
-            # Refresh every 5 minutes during market hours (10:00 AM–2:30 PM BST) & wake right at 2:40 PM BST
+            # Strict Asia/Dhaka schedule:
+            # - Sun–Thu 10:00 AM–3:00 PM BST: 3-minute live refresh (within 2–5 min cache)
+            # - Wake right at 3:05 PM BST (15:05) Sun–Thu to lock closing prices
+            # - Off-market / Fri–Sat weekend lock: keep Thursday 3:05 PM data locked
             now_after = get_bst_now()
-            sleep_sec = 300
+            session_after = get_bd_market_session(now_after)
+            sleep_sec = 180 if session_after["is_live"] else 600
             if now_after.weekday() in {6, 0, 1, 2, 3}:
-                target_240 = now_after.replace(hour=14, minute=40, second=0, microsecond=0)
-                secs_to_240 = (target_240 - now_after).total_seconds()
-                if 5 < secs_to_240 < 300:
-                    sleep_sec = int(secs_to_240)
+                target_305 = now_after.replace(hour=15, minute=5, second=0, microsecond=0)
+                secs_to_305 = (target_305 - now_after).total_seconds()
+                if 5 < secs_to_305 < sleep_sec:
+                    sleep_sec = int(secs_to_305)
+                target_1000 = now_after.replace(hour=10, minute=0, second=0, microsecond=0)
+                secs_to_1000 = (target_1000 - now_after).total_seconds()
+                if 5 < secs_to_1000 < sleep_sec:
+                    sleep_sec = int(secs_to_1000)
             await asyncio.sleep(sleep_sec)
 
     task = asyncio.create_task(prewarm_loop())
@@ -2641,10 +2831,15 @@ async def analyze_stock(
     result = await fetch_and_analyze_stock(clean_symbol, exchange)
     if result:
         return {**result, "quota": quota_state}
-    raise HTTPException(
-        status_code=404,
-        detail=f"'{clean_symbol}' ({exchange}) ট্রেডিং কোডটি DSE/CSE-এর অফিসিয়াল ডেটায় পাওয়া যায়নি। অনুগ্রহ করে সঠিক ট্রেডিং কোড যাচাই করুন।",
-    )
+    return {
+        "symbol": clean_symbol,
+        "exchange": exchange,
+        "data_unavailable": True,
+        "detail": DATA_UNAVAILABLE_BN,
+        "message": DATA_UNAVAILABLE_BN,
+        "session": get_bd_market_session(),
+        "quota": quota_state,
+    }
 
 
 @app.post("/api/analyze-manual")

@@ -19,6 +19,7 @@ import json
 import math
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
 import pandas as pd
@@ -44,54 +45,84 @@ MIN_STRONG_BUY_VOTES = 15
 MIN_STRONG_BUY_PRICE = 12.0
 
 
+try:
+    DHAKA_TZ: dt.tzinfo = ZoneInfo("Asia/Dhaka")
+except ZoneInfoNotFoundError:
+    DHAKA_TZ = dt.timezone(dt.timedelta(hours=6))
+
+
 def get_bst_now() -> dt.datetime:
-    return dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=6)
+    return dt.datetime.now(DHAKA_TZ)
+
+
+def get_locked_trading_date(now: dt.datetime | None = None) -> dt.date:
+    """
+    Returns the active locked trading date in Asia/Dhaka:
+    - Sun–Thu >= 15:05 BST: locks today's official closing price
+    - Mon–Thu < 15:05 BST: holds previous day's 15:05 BST closing lock
+    - Fri, Sat, and Sun < 15:05 BST: keeps Thursday 15:05 BST closing data locked
+    """
+    current = now or get_bst_now()
+    weekday = current.weekday()  # Mon=0 .. Thu=3, Fri=4, Sat=5, Sun=6
+    minutes = current.hour * 60 + current.minute
+
+    if weekday == 4:  # Friday -> Thursday
+        return current.date() - dt.timedelta(days=1)
+    if weekday == 5:  # Saturday -> Thursday
+        return current.date() - dt.timedelta(days=2)
+    if weekday == 6 and minutes < 905:  # Sunday before 3:05 PM BST -> Thursday
+        return current.date() - dt.timedelta(days=3)
+    if weekday in (0, 1, 2, 3) and minutes < 905:  # Mon–Thu before 3:05 PM BST -> previous day
+        return current.date() - dt.timedelta(days=1)
+    return current.date()
 
 
 def get_market_cycle_key(now: dt.datetime | None = None) -> str:
-    """Resets daily at 3:00 PM (15:00) BST after DSE/CSE 2:30 PM close."""
-    current = now or get_bst_now()
-    cycle_date = (
-        (current - dt.timedelta(days=1)).strftime("%Y-%m-%d")
-        if current.hour < 15
-        else current.strftime("%Y-%m-%d")
-    )
-    return f"cycle_{cycle_date}_1500_bst_v3"
+    """Locks daily at 3:05 PM (15:05) BST and keeps Thursday's lock across Friday–Saturday."""
+    locked_date = get_locked_trading_date(now).isoformat()
+    return f"cycle_{locked_date}_1505_bst"
 
 
 def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
-    """Bangladesh Standard Time (UTC+6) DSE/CSE session schedule."""
+    """Strict Asia/Dhaka (UTC+6) DSE/CSE session schedule."""
     bd_now = now or get_bst_now()
     weekday = bd_now.weekday()  # Mon=0 .. Fri=4, Sat=5, Sun=6
     minutes = bd_now.hour * 60 + bd_now.minute
     is_trading_day = weekday in (6, 0, 1, 2, 3)  # Sun–Thu
-    is_live_hours = is_trading_day and (600 <= minutes <= 870)
+    is_live_hours = is_trading_day and (600 <= minutes < 900)  # 10:00 AM – 3:00 PM BST
+    locked_date = get_locked_trading_date(bd_now).isoformat()
 
     if is_live_hours:
         return {
             "is_live": True,
+            "is_locked": False,
+            "locked_date": locked_date,
             "mode": "LIVE",
-            "badge": "লাইভ মার্কেট চলছে (১০:০০ AM – ২:৩০ PM BST)",
+            "badge": "লাইভ মার্কেট চলছে (১০:০০ AM – ৩:০০ PM BST)",
             "headline": "লাইভ টেকনিক্যাল বুলিশ সেটআপ রাডার (Strong Bullish Setup)",
             "subtext": "রিয়েল-টাইম বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ",
             "bd_time": bd_now.strftime("%d %b %Y, %I:%M %p"),
         }
 
-    is_weekend = weekday in (4, 5) or (weekday == 3 and minutes > 870)
+    is_weekend = weekday in (4, 5) or (weekday == 3 and minutes >= 905)
     if is_weekend:
         return {
             "is_live": False,
+            "is_locked": True,
+            "locked_date": locked_date,
             "mode": "WEEKEND",
-            "badge": "সাপ্তাহিক মার্কেট বন্ধ • সর্বশেষ ক্লোজিং ডেটা (রবিবার ১০:০০ AM BST)",
+            "badge": "সাপ্তাহিক মার্কেট বন্ধ • বৃহস্পতিবার ৩:০৫ PM ক্লোজিং ডেটা লকড (রবিবার ১০:০০ AM BST)",
             "headline": "সাপ্তাহিক AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ",
-            "subtext": "সর্বশেষ ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত গবেষণামূলক তালিকা",
+            "subtext": "বৃহস্পতিবারের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত গবেষণামূলক তালিকা",
             "bd_time": bd_now.strftime("%d %b %Y, %I:%M %p"),
         }
 
     return {
         "is_live": False,
+        "is_locked": True,
+        "locked_date": locked_date,
         "mode": "DAILY_LOCK",
-        "badge": "মার্কেট বন্ধ - সর্বশেষ ক্লোজিং ডেটা • পরবর্তী সেশন সকাল ১০:০০টা BST",
+        "badge": "মার্কেট বন্ধ - সর্বশেষ ৩:০৫ PM ক্লোজিং ডেটা লকড • পরবর্তী সেশন সকাল ১০:০০টা BST",
         "headline": "আগামী কার্যদিবসের Strong Bullish Setup পর্যবেক্ষণ তালিকা",
         "subtext": "সর্বশেষ ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত গবেষণামূলক তালিকা",
         "bd_time": bd_now.strftime("%d %b %Y, %I:%M %p"),

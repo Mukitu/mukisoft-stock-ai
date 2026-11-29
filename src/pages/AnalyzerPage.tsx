@@ -21,7 +21,12 @@ import { PriceMovementChart } from '../components/charts/PriceMovementChart';
 import { BanglaReportCard } from '../components/common/BanglaReportCard';
 import { FreeQuotaBanner } from '../components/common/FreeQuotaBanner';
 import { FreeQuotaPaywallModal } from '../components/bdapps/FreeQuotaPaywallModal';
-import { LIVE_FEED_WAITING_BN, StockNotFoundError } from '../services/apiClient';
+import {
+  DATA_UNAVAILABLE_BN,
+  DataUnavailableError,
+  LIVE_FEED_WAITING_BN,
+  StockNotFoundError,
+} from '../services/apiClient';
 import { QuotaExceededError } from '../services/quotaService';
 import {
   formatStrongBuyConsensusLine,
@@ -192,6 +197,17 @@ export function AnalyzerPage() {
     }
   }, [isSubscribed, queryError, activeQuery.symbol, activeQuery.exchange]);
 
+  // Automatically expand Manual OHLCV / Price input mode when live/closing data is unavailable
+  useEffect(() => {
+    if (
+      !quotaBlocked &&
+      isError &&
+      (queryError instanceof DataUnavailableError || queryError instanceof StockNotFoundError)
+    ) {
+      setShowAdvancedInput(true);
+    }
+  }, [quotaBlocked, isError, queryError]);
+
   // Sync URL query params if user navigates via deep link
   useEffect(() => {
     const qSym = searchParams.get('symbol')?.trim().toUpperCase();
@@ -329,15 +345,20 @@ export function AnalyzerPage() {
   const handleManualSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setManualError(null);
-    const o = Number(manualOpen);
-    const h = Number(manualHigh);
-    const l = Number(manualLow);
     const c = Number(manualClose);
-    const ycp = Number(manualYcp || manualOpen);
-    const vol = Number(manualVolume || 100000);
+    if (!Number.isFinite(c) || c <= 0) {
+      setManualError('সর্বশেষ দর (Close / LTP) অবশ্যই শূন্যের চেয়ে বড় হতে হবে।');
+      return;
+    }
+
+    const ycp = manualYcp.trim() ? Number(manualYcp) : c;
+    const o = manualOpen.trim() ? Number(manualOpen) : ycp;
+    const h = manualHigh.trim() ? Number(manualHigh) : Math.max(o, c);
+    const l = manualLow.trim() ? Number(manualLow) : Math.min(o, c);
+    const vol = manualVolume.trim() ? Number(manualVolume) : 100000;
 
     if (![o, h, l, c].every((n) => Number.isFinite(n) && n > 0)) {
-      setManualError('Open, High, Low এবং Close প্রতিটি মান শূন্যের চেয়ে বড় হতে হবে।');
+      setManualError('Open, High, Low এবং Close প্রতিটি প্রদত্ত মান শূন্যের চেয়ে বড় হতে হবে।');
       return;
     }
     if (l > h || c < l || c > h) {
@@ -517,6 +538,14 @@ export function AnalyzerPage() {
           onPaste={handlePaste}
           className="bg-white border border-slate-200 rounded-xl p-6 space-y-6"
         >
+          {!quotaBlocked &&
+            isError &&
+            !currentAnalysis &&
+            (queryError instanceof DataUnavailableError || queryError instanceof StockNotFoundError) && (
+              <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-lg px-4 py-3 text-xs sm:text-sm font-semibold">
+                {queryError instanceof DataUnavailableError ? queryError.message : DATA_UNAVAILABLE_BN}
+              </div>
+            )}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
             <div>
               <h2 className="text-lg font-bold text-slate-900">
@@ -622,16 +651,20 @@ export function AnalyzerPage() {
 
           {/* Method 2: Manual OHLCV Form */}
           <form onSubmit={handleManualSubmit} className="pt-5 border-t border-slate-200 space-y-4">
-            <div className="text-sm font-bold text-slate-900">
-              পদ্ধতি ২: Current Market Information (ম্যানুয়াল OHLCV ইনপুট)
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+              <div className="text-sm font-bold text-slate-900">
+                পদ্ধতি ২: Current Market Information (বর্তমান দর বা ম্যানুয়াল OHLCV ইনপুট)
+              </div>
+              <span className="text-[11px] text-slate-500">
+                কেবল Close / LTP দিলেই বিশ্লেষণ হবে; চাইলে পূর্ণ OHLCV দিতে পারেন
+              </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Open Price *</label>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Open Price</label>
                 <input
                   type="number"
                   step="0.01"
-                  required
                   value={manualOpen}
                   onChange={(e) => setManualOpen(e.target.value)}
                   placeholder="215.0"
@@ -639,11 +672,10 @@ export function AnalyzerPage() {
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Day's High *</label>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Day's High</label>
                 <input
                   type="number"
                   step="0.01"
-                  required
                   value={manualHigh}
                   onChange={(e) => setManualHigh(e.target.value)}
                   placeholder="221.5"
@@ -651,11 +683,10 @@ export function AnalyzerPage() {
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Day's Low *</label>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Day's Low</label>
                 <input
                   type="number"
                   step="0.01"
-                  required
                   value={manualLow}
                   onChange={(e) => setManualLow(e.target.value)}
                   placeholder="213.8"
@@ -671,7 +702,7 @@ export function AnalyzerPage() {
                   value={manualClose}
                   onChange={(e) => setManualClose(e.target.value)}
                   placeholder="220.4"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono-num"
+                  className="w-full bg-slate-50 border border-blue-400 rounded-lg px-3 py-2 text-sm font-mono-num"
                 />
               </div>
               <div>
@@ -787,12 +818,14 @@ export function AnalyzerPage() {
           </div>
         </div>
       ) : isError && !currentAnalysis ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
-          {queryError instanceof StockNotFoundError ? (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-8 text-center space-y-4">
+          {queryError instanceof DataUnavailableError || queryError instanceof StockNotFoundError ? (
             <>
-              <p className="text-sm font-bold text-slate-900">{queryError.message}</p>
-              <p className="text-xs text-slate-500 max-w-lg mx-auto leading-relaxed">
-                ট্রেডিং কোডের বানান যাচাই করে আবার সার্চ করুন (যেমন: SQURPHARMA, BRACBANK, GP, WALTONHIL)। চাইলে নিচ থেকে ম্যানুয়াল OHLCV বা ডকুমেন্ট OCR বিশ্লেষণও চালাতে পারেন।
+              <p className="text-sm sm:text-base font-bold text-slate-900">
+                {queryError instanceof DataUnavailableError ? queryError.message : DATA_UNAVAILABLE_BN}
+              </p>
+              <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
+                {activeQuery.symbol} ({activeQuery.exchange})-এর জন্য উপরের ম্যানুয়াল প্যানেলে বর্তমান দর (Close / LTP) বা OHLCV দিয়ে তাৎক্ষণিক AI বিশ্লেষণ পান অথবা পুনরায় চেষ্টা করুন।
               </p>
               <div className="flex flex-wrap items-center justify-center gap-3">
                 <button
@@ -803,13 +836,15 @@ export function AnalyzerPage() {
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>আবার যাচাই করুন</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedInput(true)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
-                >
-                  ডকুমেন্ট OCR / ম্যানুয়াল ইনপুট খুলুন
-                </button>
+                {!showAdvancedInput && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedInput(true)}
+                    className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+                  >
+                    ম্যানুয়াল দর / OHLCV ইনপুট খুলুন
+                  </button>
+                )}
               </div>
             </>
           ) : (

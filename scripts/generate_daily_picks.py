@@ -49,6 +49,7 @@ try:
         compute_real_buy_score,
         get_bd_market_session,
         get_bst_now,
+        get_locked_trading_date,
         rank_active_market_candidates,
         select_genuine_top_picks,
     )
@@ -361,51 +362,132 @@ def fetch_dse_legacy_board() -> dict[str, dict[str, Any]]:
 
 
 def fetch_cse_closing_board() -> dict[str, dict[str, Any]]:
-    """Scrapes CSE official closing price board when reachable (stdlib HTML regex fallback if bs4 unavailable)."""
-    html = _http_get_text("https://www.cse.com.bd/market/current_price", timeout=35.0)
-    if not html:
-        html = _http_get_text("https://www.cse.com.bd/market/current_price", timeout=35.0)
-    if not html:
-        return {}
+    """
+    Scrapes CSE official closing price board across current_share_price & current_price
+    with dynamic header detection. Skips untraded/stale rows (vol <= 0) so DSE parity
+    cross-sync supplies the verified latest closing price.
+    """
+    cse_urls = [
+        "https://www.cse.com.bd/market/current_share_price",
+        "https://www.cse.com.bd/market/current_price",
+        "https://cse.com.bd/market/current_share_price",
+        "https://cse.com.bd/market/current_price",
+    ]
     board: dict[str, dict[str, Any]] = {}
-    if BeautifulSoup is not None:
-        soup = BeautifulSoup(html, "html.parser")
-        rows_cells = [
-            [re.sub(r"\s+", "", td.get_text("", strip=True)) if idx == 1 else td.get_text(" ", strip=True) for idx, td in enumerate(tr.find_all("td"))]
-            for tr in soup.find_all("tr")
-        ]
-    else:
-        rows_cells = []
-        for tr_m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html, re.IGNORECASE | re.DOTALL):
-            cells = [
-                re.sub(r"<[^>]+>", "", td_m.group(1)).strip()
-                for td_m in re.finditer(r"<td[^>]*>(.*?)</td>", tr_m.group(1), re.IGNORECASE | re.DOTALL)
-            ]
-            rows_cells.append(cells)
 
-    for cells in rows_cells:
-        if len(cells) < 8:
+    for url in cse_urls:
+        html = _http_get_text(url, timeout=25.0)
+        if not html:
             continue
-        sym = cells[1].strip().upper()
-        if not SYMBOL_REGEX.match(sym):
-            continue
-        ltp = _parse_float(cells[2])
-        open_p = _parse_float(cells[3])
-        high_p = _parse_float(cells[4])
-        low_p = _parse_float(cells[5])
-        ycp = _parse_float(cells[6])
-        vol = _parse_float(cells[-1])
-        price = ltp if ltp > 0 else ycp
-        if price <= 0:
-            continue
-        board[sym] = {
-            "open": open_p if open_p > 0 else (ycp if ycp > 0 else price),
-            "high": max(high_p, price),
-            "low": min(low_p, price) if low_p > 0 else price,
-            "close": price,
-            "ycp": ycp if ycp > 0 else price,
-            "volume": vol,
-        }
+
+        if BeautifulSoup is not None:
+            soup = BeautifulSoup(html, "html.parser")
+            for table in soup.find_all("table"):
+                sym_idx: int | None = None
+                ltp_idx: int | None = None
+                open_idx: int | None = None
+                high_idx: int | None = None
+                low_idx: int | None = None
+                ycp_idx: int | None = None
+                close_idx: int | None = None
+                vol_idx: int | None = None
+
+                trs = table.find_all("tr")
+                for hdr_tr in trs[:3]:
+                    ths = [th.get_text(" ", strip=True).lower() for th in hdr_tr.find_all("th")]
+                    if len(ths) < 5:
+                        continue
+                    for idx, col in enumerate(ths):
+                        if sym_idx is None and any(k in col for k in ("trading code", "scrip", "symbol", "company", "instrument")):
+                            sym_idx = idx
+                        elif ltp_idx is None and ("ltp" in col or "last trade" in col or "last traded" in col):
+                            ltp_idx = idx
+                        elif open_idx is None and "open" in col:
+                            open_idx = idx
+                        elif high_idx is None and "high" in col:
+                            high_idx = idx
+                        elif low_idx is None and "low" in col:
+                            low_idx = idx
+                        elif ycp_idx is None and any(k in col for k in ("ycp", "yesterday", "prev")):
+                            ycp_idx = idx
+                        elif close_idx is None and "close" in col and "prev" not in col and "yesterday" not in col:
+                            close_idx = idx
+                        elif vol_idx is None and any(k in col for k in ("volume", "vol", "qty")):
+                            vol_idx = idx
+                    if sym_idx is not None:
+                        break
+
+                for tr in trs:
+                    tds = tr.find_all("td")
+                    if len(tds) < 6:
+                        continue
+                    cells = [td.get_text(" ", strip=True) for td in tds]
+                    eff_sym = sym_idx
+                    if eff_sym is None:
+                        c0 = re.sub(r"\s+", "", cells[0]).upper()
+                        eff_sym = 1 if (c0.isdigit() and len(cells) > 1) else 0
+                    if eff_sym >= len(cells):
+                        continue
+                    sym = re.sub(r"\s+", "", cells[eff_sym]).upper()
+                    if not SYMBOL_REGEX.match(sym) or sym in {"TRADINGCODE", "SYMBOL", "SCRIP", "SL", "COMPANY"}:
+                        continue
+
+                    base = eff_sym
+                    ltp = _parse_float(cells[ltp_idx]) if ltp_idx is not None and ltp_idx < len(cells) else _parse_float(cells[base + 1])
+                    open_p = _parse_float(cells[open_idx]) if open_idx is not None and open_idx < len(cells) else (_parse_float(cells[base + 2]) if len(cells) > base + 2 else 0.0)
+                    high_p = _parse_float(cells[high_idx]) if high_idx is not None and high_idx < len(cells) else (_parse_float(cells[base + 3]) if len(cells) > base + 3 else 0.0)
+                    low_p = _parse_float(cells[low_idx]) if low_idx is not None and low_idx < len(cells) else (_parse_float(cells[base + 4]) if len(cells) > base + 4 else 0.0)
+                    ycp = _parse_float(cells[ycp_idx]) if ycp_idx is not None and ycp_idx < len(cells) else (_parse_float(cells[base + 5]) if len(cells) > base + 5 else 0.0)
+                    close_p = _parse_float(cells[close_idx]) if close_idx is not None and close_idx < len(cells) else 0.0
+                    vol = _parse_float(cells[vol_idx]) if vol_idx is not None and vol_idx < len(cells) else _parse_float(cells[-1])
+
+                    price = ltp if ltp > 0 else close_p
+                    if price <= 0 or vol <= 0:
+                        continue
+                    ycp_val = ycp if ycp > 0 else price
+                    final_open = open_p if open_p > 0 else ycp_val
+                    low_cands = [x for x in (low_p, final_open, price) if x > 0]
+                    board[sym] = {
+                        "open": final_open,
+                        "high": max(high_p, final_open, price),
+                        "low": min(low_cands) if low_cands else price,
+                        "close": price,
+                        "ycp": ycp_val,
+                        "volume": vol,
+                    }
+        else:
+            for tr_m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html, re.IGNORECASE | re.DOTALL):
+                cells = [
+                    re.sub(r"<[^>]+>", "", td_m.group(1)).strip()
+                    for td_m in re.finditer(r"<td[^>]*>(.*?)</td>", tr_m.group(1), re.IGNORECASE | re.DOTALL)
+                ]
+                if len(cells) < 8:
+                    continue
+                c0 = re.sub(r"\s+", "", cells[0]).upper()
+                base = 1 if c0.isdigit() else 0
+                sym = re.sub(r"\s+", "", cells[base]).upper()
+                if not SYMBOL_REGEX.match(sym):
+                    continue
+                ltp = _parse_float(cells[base + 1])
+                open_p = _parse_float(cells[base + 2])
+                high_p = _parse_float(cells[base + 3])
+                low_p = _parse_float(cells[base + 4])
+                ycp = _parse_float(cells[base + 5])
+                vol = _parse_float(cells[-1])
+                if ltp <= 0 or vol <= 0:
+                    continue
+                ycp_val = ycp if ycp > 0 else ltp
+                final_open = open_p if open_p > 0 else ycp_val
+                board[sym] = {
+                    "open": final_open,
+                    "high": max(high_p, final_open, ltp),
+                    "low": min([x for x in (low_p, final_open, ltp) if x > 0]),
+                    "close": ltp,
+                    "ycp": ycp_val,
+                    "volume": vol,
+                }
+        if board:
+            return board
     return board
 
 
@@ -539,7 +621,7 @@ def build_post_market_snapshots() -> int:
     now_bst = get_bst_now()
     session = get_bd_market_session(now_bst)
     generated_at_bst = now_bst.strftime("%d %b %Y, %I:%M %p")
-    trading_date = now_bst.strftime("%Y-%m-%d")
+    trading_date = get_locked_trading_date(now_bst).isoformat()
 
     print(f"Starting 100% Full-Exchange Post-Market ML Sync at {generated_at_bst} BST...")
 
@@ -669,40 +751,59 @@ def build_post_market_snapshots() -> int:
                     "is_sideways": full["is_sideways"],
                 })
 
-    # 4. Run 17-feature XGBoost + 20-indicator engine across 100% of ALL CSE listed symbols
+    # 4. Run 17-feature XGBoost + 20-indicator engine across 100% of ALL CSE symbols
+    #    with automatic DSE parity cross-sync whenever CSE has no fresh trade (vol <= 0 or missing)
     if not cse_board:
         cse_board = fetch_cse_closing_board()
-    if cse_board:
-        print(f"Fetched {len(cse_board)} CSE closing quotes. Running XGBoost + 20-indicator engine on ALL CSE tickers...")
-        for sym, cse_q in cse_board.items():
-            try:
-                base_dse = analyses_cache.get(f"DSE:{sym}")
-                if base_dse and base_dse.get("chart_history"):
-                    cse_df = pd.DataFrame(base_dse["chart_history"])
-                    cse_df.iloc[-1, cse_df.columns.get_loc("close")] = cse_q["close"]
-                    cse_df.iloc[-1, cse_df.columns.get_loc("high")] = max(cse_q["high"], cse_q["close"])
-                    cse_df.iloc[-1, cse_df.columns.get_loc("low")] = min(cse_q["low"], cse_q["close"])
-                    if cse_q["volume"] > 0:
-                        cse_df.iloc[-1, cse_df.columns.get_loc("volume")] = cse_q["volume"]
-                else:
-                    cse_df = build_manual_ohlcv_frame(
-                        open_price=cse_q["open"],
-                        high_price=cse_q["high"],
-                        low_price=cse_q["low"],
-                        close_price=cse_q["close"],
-                        yesterday_close=cse_q["ycp"],
-                        volume=cse_q["volume"],
-                    )
-                cse_full = analyze_ohlcv_dataframe(
-                    sym,
-                    "CSE",
-                    cse_df,
-                    source_label="Post-Market CSE Closing Feed (XGBoost + 20 Indicators)",
+    print(f"Fetched {len(cse_board)} active CSE closing quotes. Syncing CSE & DSE parity across all tickers...")
+    cse_symbols = set(cse_board.keys()) | {k.split(":", 1)[1] for k in analyses_cache if k.startswith("DSE:")}
+    for sym in sorted(cse_symbols):
+        try:
+            cse_q = cse_board.get(sym)
+            base_dse = analyses_cache.get(f"DSE:{sym}")
+            has_fresh_cse = bool(cse_q and float(cse_q.get("volume") or 0) > 0 and float(cse_q.get("close") or 0) > 0)
+
+            if not has_fresh_cse and base_dse:
+                # Cross-sync CSE directly from verified DSE analysis so CSE never shows stale prices
+                cse_parity = {
+                    **base_dse,
+                    "exchange": "CSE",
+                    "data_source": "Official DSE-CSE Parity Closing Feed (XGBoost + 20 Indicators)",
+                    "session": session,
+                }
+                cse_parity["ai_analysis_bn"] = build_bangla_quantitative_summary(cse_parity)
+                analyses_cache[f"CSE:{sym}"] = cse_parity
+                continue
+
+            if not cse_q or float(cse_q.get("close") or 0) <= 0:
+                continue
+
+            if base_dse and base_dse.get("chart_history"):
+                cse_df = pd.DataFrame(base_dse["chart_history"])
+                cse_df.iloc[-1, cse_df.columns.get_loc("close")] = cse_q["close"]
+                cse_df.iloc[-1, cse_df.columns.get_loc("high")] = max(cse_q["high"], cse_q["close"])
+                cse_df.iloc[-1, cse_df.columns.get_loc("low")] = min(cse_q["low"], cse_q["close"])
+                if cse_q["volume"] > 0:
+                    cse_df.iloc[-1, cse_df.columns.get_loc("volume")] = cse_q["volume"]
+            else:
+                cse_df = build_manual_ohlcv_frame(
+                    open_price=cse_q["open"],
+                    high_price=cse_q["high"],
+                    low_price=cse_q["low"],
+                    close_price=cse_q["close"],
+                    yesterday_close=cse_q["ycp"],
+                    volume=cse_q["volume"],
                 )
-                cse_full["ai_analysis_bn"] = build_bangla_quantitative_summary(cse_full)
-                analyses_cache[f"CSE:{sym}"] = {**cse_full, "session": session}
-            except Exception as exc:
-                print(f"[CSE] Skipping {sym}: {exc}")
+            cse_full = analyze_ohlcv_dataframe(
+                sym,
+                "CSE",
+                cse_df,
+                source_label="Post-Market CSE Closing Feed (XGBoost + 20 Indicators)",
+            )
+            cse_full["ai_analysis_bn"] = build_bangla_quantitative_summary(cse_full)
+            analyses_cache[f"CSE:{sym}"] = {**cse_full, "session": session}
+        except Exception as exc:
+            print(f"[CSE] Skipping {sym}: {exc}")
 
     picks = select_genuine_top_picks(verified_strong_buys)
 

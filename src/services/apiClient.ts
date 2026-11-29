@@ -6,7 +6,11 @@ import type {
   TopPick,
   TopPicksResponse,
 } from '../types/market';
-import { getBDMarketSession, getBstCycleStamp } from '../utils/bdMarketSession';
+import {
+  getBDMarketSession,
+  getBstCycleStamp,
+  getLockedTradingDateBst,
+} from '../utils/bdMarketSession';
 import {
   MIN_STRONG_BUY_VOTES,
   STRONG_BUY_BADGE_BN,
@@ -30,6 +34,17 @@ export { API_BASE_URL, API_TIMEOUT_MS, DIRECT_RENDER_API_BASE_URL };
 
 export const LIVE_FEED_WAITING_BN =
   'লাইভ ও সর্বশেষ ক্লোজিং মার্কেট ডেটা সংগ্রহ করে ১৭-ফিচার XGBoost বিশ্লেষণ চলছে...';
+
+export const DATA_UNAVAILABLE_BN =
+  'সর্বশেষ মার্কেট ডেটা এই মুহূর্তে পাওয়া যায়নি—সঠিক বিশ্লেষণের জন্য নিচে বর্তমান দর বা OHLCV ইনপুট দিন';
+
+export class DataUnavailableError extends Error {
+  public readonly dataUnavailable = true;
+  constructor(message = DATA_UNAVAILABLE_BN) {
+    super(message);
+    this.name = 'DataUnavailableError';
+  }
+}
 
 export class StockNotFoundError extends Error {
   public readonly status: number;
@@ -289,12 +304,25 @@ export async function loadMlAnalysisCache(force = false): Promise<MlAnalysisEdge
   return promise;
 }
 
+function isEdgeCacheFreshForCurrentCycle(tradingDate: string | undefined): boolean {
+  const session = getBDMarketSession();
+  if (session.is_live) {
+    return false;
+  }
+  const cleanDate = String(tradingDate || '').slice(0, 10);
+  if (!cleanDate) {
+    return false;
+  }
+  return cleanDate >= getLockedTradingDateBst();
+}
+
 export function getEdgeCachedStockAnalysisSync(
   symbol: string,
   exchange: Exchange
 ): StockAnalysis | null {
   const cleanSym = symbol.trim().toUpperCase();
   if (!cleanSym || !_mlCacheData || !_mlCacheData.analyses) return null;
+  if (!isEdgeCacheFreshForCurrentCycle(_mlCacheData.trading_date)) return null;
 
   const exact = _mlCacheData.analyses[`${exchange}:${cleanSym}`];
   const raw = exact || (exchange === 'CSE' ? _mlCacheData.analyses[`DSE:${cleanSym}`] : undefined);
@@ -316,6 +344,7 @@ export async function getEdgeCachedStockAnalysis(
 
   const cache = await loadMlAnalysisCache();
   if (!cache || !cache.analyses) return null;
+  if (!isEdgeCacheFreshForCurrentCycle(cache.trading_date)) return null;
 
   const exact = cache.analyses[`${exchange}:${cleanSym}`];
   const raw = exact || (exchange === 'CSE' ? cache.analyses[`DSE:${cleanSym}`] : undefined);
@@ -656,7 +685,7 @@ export async function fetchStockAnalysis(
       return edgeCached;
     }
     console.warn(`[MukiSoft API] /api/analyze network/timeout for ${cleanSym} (${exchange}):`, err);
-    throw new BackendWakeupError();
+    throw new DataUnavailableError(DATA_UNAVAILABLE_BN);
   }
 
   const data = await res.json().catch(() => null);
@@ -664,15 +693,29 @@ export async function fetchStockAnalysis(
     handleQuotaExceededResponse(data);
   }
 
+  if (data && data.data_unavailable === true) {
+    syncQuotaFromResponsePayload(data);
+    throw new DataUnavailableError(
+      (typeof data.message === 'string' && data.message) ||
+        (typeof data.detail === 'string' && data.detail) ||
+        DATA_UNAVAILABLE_BN
+    );
+  }
+
   const edgeCached = await edgeCachePromise;
-  if (res.status === 404 || res.status === 422) {
+  if (res.status === 422) {
+    throw new StockNotFoundError(
+      (data && typeof data.detail === 'string' && data.detail) ||
+        `'${cleanSym}' (${exchange}) বৈধ ট্রেডিং কোড নয়।`,
+      res.status
+    );
+  }
+  if (res.status === 404) {
     if (edgeCached) {
       return edgeCached;
     }
-    throw new StockNotFoundError(
-      (data && typeof data.detail === 'string' && data.detail) ||
-        `'${cleanSym}' (${exchange}) ট্রেডিং কোডটি DSE/CSE-এর অফিসিয়াল ডেটায় পাওয়া যায়নি।`,
-      res.status
+    throw new DataUnavailableError(
+      (data && typeof data.detail === 'string' && data.detail) || DATA_UNAVAILABLE_BN
     );
   }
   if (res.status >= 500 || !res.ok || !data || !data.current_price) {
@@ -680,10 +723,7 @@ export async function fetchStockAnalysis(
       return edgeCached;
     }
     console.warn(`[MukiSoft API] /api/analyze fallback (${res.status}) for ${cleanSym}:`, data);
-    throw new BackendWakeupError(
-      (data && typeof data.detail === 'string' && data.detail) || undefined,
-      res.status || 503
-    );
+    throw new DataUnavailableError(DATA_UNAVAILABLE_BN);
   }
 
   syncQuotaFromResponsePayload(data);

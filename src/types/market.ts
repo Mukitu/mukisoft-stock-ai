@@ -123,10 +123,10 @@ export interface TopPicksResponse {
 export interface ManualStockPayload {
   symbol: string;
   exchange: Exchange;
-  open_price: number;
-  high_price: number;
-  low_price: number;
+  open_price?: number;
+  high_price?: number;
+  low_price?: number;
   close_price: number;
-  yesterday_close: number;
-  volume: number;
+  yesterday_close?: number;
+  volume?: number;
 }
