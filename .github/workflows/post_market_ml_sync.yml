@@ -21,6 +21,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -30,9 +31,13 @@ jobs:
           cache-dependency-path: 'backend/requirements.txt'
 
       - name: Install backend ML dependencies
-        run: pip install -r backend/requirements.txt
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
 
       - name: Run 17-feature XGBoost + 20-indicator Post-Market Sync
+        env:
+          BDSHARE_SOURCE: new
         run: python3 scripts/generate_daily_picks.py
 
       - name: Commit & push updated edge JSON snapshots to main
@@ -40,10 +45,10 @@ jobs:
           git config user.name "MukiSoft AI Bot"
           git config user.email "bot@mukisoft.tech"
           git add public/assets/market_snapshot.json public/assets/ml_analysis_cache.json public/assets/daily_picks.json
-          if git diff --staged --quiet; then
+          if git diff --cached --quiet; then
             echo "No snapshot changes to commit."
           else
             git commit -m "chore(ml-sync): update post-market DSE/CSE ML snapshots"
-            git pull --rebase origin main
+            git pull --rebase -X theirs origin main
             git push origin HEAD:main
           fi

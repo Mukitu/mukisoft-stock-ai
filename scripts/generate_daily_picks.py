@@ -33,6 +33,9 @@ from urllib.parse import quote, urlparse
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "backend"))
 
+# Must be set before importing bdshare so bdshare.util.vars.DSE_SOURCE picks it up at import time
+os.environ.setdefault("BDSHARE_SOURCE", "new")
+
 HAS_LOCAL_ML_STACK = True
 try:
     import pandas as pd
@@ -63,6 +66,8 @@ RENDER_API_BASE = os.getenv("RENDER_API_BASE", "https://mukisoft-stock-ai.onrend
 ALLOWED_EXCHANGE_HOSTS = {
     "www.dsebd.org",
     "dsebd.org",
+    "dse.com.bd",
+    "www.dse.com.bd",
     "www.cse.com.bd",
     "cse.com.bd",
     "mukisoft-stock-ai.onrender.com",
@@ -272,7 +277,7 @@ def fetch_closing_indices_and_home_board() -> tuple[dict[str, Any], pd.DataFrame
                         indices["dsex"] = f"{val:,.2f}"
 
         ticker_matches = re.findall(
-            r'"code":"([A-Z0-9&().-]{1,20})","price":"([0-9.,]+)","change":([-0-9.]+),"delta":([-0-9.]+)',
+            r'"code"\s*:\s*"([A-Z0-9&().-]{1,20})"\s*,\s*"price"\s*:\s*"?([0-9.,]+)"?\s*,\s*"change"\s*:\s*"?([-0-9.]+)"?\s*,\s*"delta"\s*:\s*"?([-0-9.]+)"?',
             unesc,
         )
         rows: list[dict[str, Any]] = []
@@ -415,13 +420,13 @@ def fetch_dse_company_ssr_quote(symbol: str) -> dict[str, Any] | None:
         m = re.search(pat, unesc)
         return _parse_float(m.group(1)) if m else 0.0
 
-    last_price = _num(r'"lastPrice":([0-9.]+)')
-    close_p = _num(r'"close":([0-9.]+),"trades"') or _num(r'"close":([0-9.]+)')
-    prev_close = _num(r'"prevClose":([0-9.]+)')
-    open_p = _num(r'"open":([0-9.]+),"high"') or _num(r'"open":([0-9.]+)')
-    high_p = _num(r'"open":[0-9.]+,"high":([0-9.]+)') or _num(r'"high":([0-9.]+)')
-    low_p = _num(r'"high":[0-9.]+,"low":([0-9.]+)') or _num(r'"low":([0-9.]+)')
-    vol = _num(r'"volume":([0-9.]+),"trades"') or _num(r'"volume":([0-9.]+)')
+    last_price = _num(r'"lastPrice"\s*:\s*"?([0-9.,]+)"?')
+    close_p = _num(r'"close"\s*:\s*"?([0-9.,]+)"?\s*,\s*"trades"') or _num(r'"close"\s*:\s*"?([0-9.,]+)"?')
+    prev_close = _num(r'"prevClose"\s*:\s*"?([0-9.,]+)"?')
+    open_p = _num(r'"open"\s*:\s*"?([0-9.,]+)"?\s*,\s*"high"') or _num(r'"open"\s*:\s*"?([0-9.,]+)"?')
+    high_p = _num(r'"open"\s*:\s*"?[0-9.,]+"?\s*,\s*"high"\s*:\s*"?([0-9.,]+)"?') or _num(r'"high"\s*:\s*"?([0-9.,]+)"?')
+    low_p = _num(r'"high"\s*:\s*"?[0-9.,]+"?\s*,\s*"low"\s*:\s*"?([0-9.,]+)"?') or _num(r'"low"\s*:\s*"?([0-9.,]+)"?')
+    vol = _num(r'"volume"\s*:\s*"?([0-9.,]+)"?\s*,\s*"trades"') or _num(r'"volume"\s*:\s*"?([0-9.,]+)"?')
 
     final_close = last_price if last_price > 0 else (close_p if close_p > 0 else prev_close)
     if final_close <= 0:
@@ -454,7 +459,7 @@ def _analyze_single_symbol(
     has_90d = False
     quote = board_map.get(symbol)
     try:
-        raw_df = get_basic_historical_data(start_date, end_date, symbol)
+        raw_df = get_basic_historical_data(start_date, end_date, symbol, retry_count=2)
         if raw_df is not None and len(raw_df) >= 15:
             hist_df = raw_df.reset_index()
             has_90d = True
@@ -486,15 +491,15 @@ def _analyze_single_symbol(
                 hist_df = hist_df.drop(columns=["_norm_date"])
                 hist_df = pd.concat([hist_df, pd.DataFrame([new_row])], ignore_index=True)
             else:
-                if trading_date == last_date and len(hist_df) > 0:
+                if len(hist_df) > 0:
                     idx_last = hist_df.index[-1]
-                    if cols_lower.get("open") and quote["open"] > 0:
+                    if trading_date == last_date and cols_lower.get("open") and quote["open"] > 0:
                         hist_df.loc[idx_last, cols_lower["open"]] = quote["open"]
                     if cols_lower.get("high") and quote["high"] > 0:
-                        hist_df.loc[idx_last, cols_lower["high"]] = max(float(hist_df.loc[idx_last, cols_lower["high"]] or 0), quote["high"])
+                        hist_df.loc[idx_last, cols_lower["high"]] = max(float(hist_df.loc[idx_last, cols_lower["high"]] or 0), quote["high"], quote["close"])
                     if cols_lower.get("low") and quote["low"] > 0:
                         cur_low = float(hist_df.loc[idx_last, cols_lower["low"]] or quote["low"])
-                        hist_df.loc[idx_last, cols_lower["low"]] = min(cur_low, quote["low"]) if cur_low > 0 else quote["low"]
+                        hist_df.loc[idx_last, cols_lower["low"]] = min(cur_low, quote["low"], quote["close"]) if cur_low > 0 else min(quote["low"], quote["close"])
                     hist_df.loc[idx_last, close_col] = quote["close"]
                     if cols_lower.get("volume") and quote["volume"] > 0:
                         hist_df.loc[idx_last, cols_lower["volume"]] = quote["volume"]
@@ -564,8 +569,11 @@ def build_post_market_snapshots() -> int:
             sym = str(row.get(sym_col, "")).strip().upper()
             if not SYMBOL_REGEX.match(sym):
                 continue
-            ltp = _parse_float(row.get("ltp", row.get("close", row.get("closep"))))
-            ycp = _parse_float(row.get("ycp")) or ltp
+            ltp_val = _parse_float(row.get("ltp"))
+            close_val = _parse_float(row.get("close", row.get("closep")))
+            ycp_raw = _parse_float(row.get("ycp"))
+            ltp = close_val if (not session["is_live"] and close_val > 0) else (ltp_val if ltp_val > 0 else (close_val if close_val > 0 else ycp_raw))
+            ycp = ycp_raw or ltp
             if ltp <= 0:
                 continue
             opn = _parse_float(row.get("open")) or ycp or ltp
