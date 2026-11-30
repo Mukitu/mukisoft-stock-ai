@@ -34,6 +34,14 @@ import {
 } from '../utils/quantConsensus';
 
 const SECTOR_NAMES = Object.keys(DSE_CSE_SECTORS);
+const OTHER_SECTOR_LABEL = 'Other DSE / CSE Equities';
+
+function resolveSectorForSymbol(rawSymbol: string): string {
+  const clean = rawSymbol.trim().toUpperCase();
+  if (!clean) return SECTOR_NAMES[0];
+  const found = findSectorBySymbol(clean);
+  return SECTOR_NAMES.includes(found) ? found : OTHER_SECTOR_LABEL;
+}
 
 type PendingBlockedAction =
   | { type: 'live'; symbol: string; exchange: Exchange }
@@ -46,10 +54,9 @@ export function AnalyzerPage() {
   const initialExchange: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
 
   const [exchange, setExchange] = useState<Exchange>(initialExchange);
-  const [selectedSector, setSelectedSector] = useState<string>(() => {
-    const found = initialSymbol ? findSectorBySymbol(initialSymbol) : '';
-    return SECTOR_NAMES.includes(found) ? found : SECTOR_NAMES[0];
-  });
+  const [selectedSector, setSelectedSector] = useState<string>(() =>
+    initialSymbol ? resolveSectorForSymbol(initialSymbol) : SECTOR_NAMES[0]
+  );
   const [symbolInput, setSymbolInput] = useState<string>(initialSymbol);
   const [activeQuery, setActiveQuery] = useState<{ symbol: string; exchange: Exchange }>({
     symbol: initialSymbol,
@@ -120,20 +127,21 @@ export function AnalyzerPage() {
     return () => window.clearInterval(id);
   }, [isFetching, isAuthorizingQuota]);
 
-  const currentAnalysis: StockAnalysis | undefined = quotaBlocked
+  const isQuotaBlocked = !isSubscribed && (quotaBlocked || queryError instanceof QuotaExceededError);
+  const currentAnalysis: StockAnalysis | undefined = isQuotaBlocked
     ? undefined
     : overrideAnalysis || liveAnalysis;
 
   const authorizeLiveSymbol = useCallback(
-    async (sym: string, exch: Exchange) => {
+    async (sym: string, exch: Exchange): Promise<boolean> => {
       const clean = sym.trim().toUpperCase();
-      if (!clean) return;
+      if (!clean) return false;
       const key = `${exch}:${clean}`;
 
       if (isSubscribed) {
         setQuotaBlocked(false);
         setAuthorizedKey(key);
-        return;
+        return true;
       }
 
       setIsAuthorizingQuota(true);
@@ -145,10 +153,11 @@ export function AnalyzerPage() {
           setOverrideAnalysis(null);
           setPendingAction({ type: 'live', symbol: clean, exchange: exch });
           setPaywallOpen(true);
-          return;
+          return false;
         }
         setQuotaBlocked(false);
         setAuthorizedKey(key);
+        return true;
       } finally {
         setIsAuthorizingQuota(false);
       }
@@ -212,31 +221,32 @@ export function AnalyzerPage() {
   useEffect(() => {
     const qSym = searchParams.get('symbol')?.trim().toUpperCase();
     const qExch: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
+    if (qSym) {
+      setSelectedSector(resolveSectorForSymbol(qSym));
+    }
     if (qSym && (qSym !== activeQuery.symbol || qExch !== activeQuery.exchange)) {
       setSymbolInput(qSym);
       setExchange(qExch);
       setOverrideAnalysis(null);
       setQuotaBlocked(false);
       setActiveQuery({ symbol: qSym, exchange: qExch });
-      const found = findSectorBySymbol(qSym);
-      if (SECTOR_NAMES.includes(found)) setSelectedSector(found);
     }
   }, [searchParams, activeQuery.symbol, activeQuery.exchange]);
 
-  const handleAnalyzeSubmit = (e: FormEvent) => {
+  const handleAnalyzeSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const clean = symbolInput.trim().toUpperCase();
     if (!clean) return;
+    setSelectedSector(resolveSectorForSymbol(clean));
     setOverrideAnalysis(null);
     setActionFeedback(null);
     setQuotaBlocked(false);
 
     if (clean === activeQuery.symbol && exchange === activeQuery.exchange) {
-      void authorizeLiveSymbol(clean, exchange).then(() => {
-        if (isSubscribed || authorizedKey === `${exchange}:${clean}`) {
-          void refetch();
-        }
-      });
+      const allowed = await authorizeLiveSymbol(clean, exchange);
+      if (allowed) {
+        void refetch();
+      }
       return;
     }
 
@@ -466,6 +476,9 @@ export function AnalyzerPage() {
                   {sec}
                 </option>
               ))}
+              {selectedSector === OTHER_SECTOR_LABEL && (
+                <option value={OTHER_SECTOR_LABEL}>{OTHER_SECTOR_LABEL}</option>
+              )}
             </select>
           </div>
 
@@ -475,7 +488,13 @@ export function AnalyzerPage() {
             </label>
             <select
               id="stock-select"
-              value={DSE_CSE_SECTORS[selectedSector]?.includes(symbolInput) ? symbolInput : ''}
+              value={
+                DSE_CSE_SECTORS[selectedSector]?.includes(symbolInput.trim().toUpperCase())
+                  ? symbolInput.trim().toUpperCase()
+                  : selectedSector === OTHER_SECTOR_LABEL && symbolInput.trim()
+                    ? symbolInput.trim().toUpperCase()
+                    : ''
+              }
               onChange={(e) => {
                 if (e.target.value) setSymbolInput(e.target.value);
               }}
@@ -487,6 +506,11 @@ export function AnalyzerPage() {
                   {sym}
                 </option>
               ))}
+              {selectedSector === OTHER_SECTOR_LABEL && symbolInput.trim() && (
+                <option value={symbolInput.trim().toUpperCase()}>
+                  {symbolInput.trim().toUpperCase()}
+                </option>
+              )}
             </select>
           </div>
         </div>
@@ -512,7 +536,17 @@ export function AnalyzerPage() {
           <input
             type="text"
             value={symbolInput}
-            onChange={(e) => setSymbolInput(e.target.value.toUpperCase())}
+            onChange={(e) => {
+              const nextVal = e.target.value.toUpperCase();
+              setSymbolInput(nextVal);
+              const clean = nextVal.trim();
+              if (clean) {
+                const matched = findSectorBySymbol(clean);
+                if (SECTOR_NAMES.includes(matched)) {
+                  setSelectedSector(matched);
+                }
+              }
+            }}
             placeholder="কোম্পানির কোড লিখুন (যেমন: SQURPHARMA, BRACBANK)"
             className="flex-1 bg-slate-50 border border-slate-300 focus:border-blue-700 focus:bg-white rounded-xl px-4 py-2.5 text-slate-900 uppercase font-bold text-sm outline-none"
           />
@@ -541,7 +575,7 @@ export function AnalyzerPage() {
           onPaste={handlePaste}
           className="bg-white border border-slate-200 rounded-xl p-6 space-y-6"
         >
-          {!quotaBlocked &&
+          {!isQuotaBlocked &&
             isError &&
             !currentAnalysis &&
             (queryError instanceof DataUnavailableError || queryError instanceof StockNotFoundError) && (
@@ -759,7 +793,7 @@ export function AnalyzerPage() {
       )}
 
       {/* Results Dashboard */}
-      {!isSubscribed && quotaBlocked ? (
+      {isQuotaBlocked ? (
         <div className="bg-white border border-amber-300 rounded-xl p-8 sm:p-10 text-center space-y-4">
           <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
             <Lock className="w-6 h-6" />

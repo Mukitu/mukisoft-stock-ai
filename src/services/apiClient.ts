@@ -32,6 +32,8 @@ import {
 
 export { API_BASE_URL, API_TIMEOUT_MS, DIRECT_RENDER_API_BASE_URL };
 
+export const ANALYZE_TIMEOUT_MS = 15_000;
+
 export const LIVE_FEED_WAITING_BN =
   'লাইভ ও সর্বশেষ ক্লোজিং মার্কেট ডেটা সংগ্রহ করে ১৭-ফিচার XGBoost বিশ্লেষণ চলছে...';
 
@@ -73,11 +75,21 @@ async function fetchWithTimeout(
   timeoutMs = API_TIMEOUT_MS
 ): Promise<Response> {
   const controller = new AbortController();
+  const externalSignal = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...options, signal: controller.signal });
   } finally {
     window.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -450,6 +462,9 @@ async function fetchFromApiWithFallback(
   let lastResponse: Response | null = null;
 
   for (let i = 0; i < candidateUrls.length; i++) {
+    if (options.signal?.aborted) {
+      break;
+    }
     const url = candidateUrls[i];
     try {
       const res = await fetchWithTimeout(url, options, perAttemptTimeoutMs);
@@ -462,6 +477,9 @@ async function fetchFromApiWithFallback(
       lastResponse = res;
     } catch (err) {
       lastError = err;
+      if (options.signal?.aborted) {
+        break;
+      }
     }
   }
 
@@ -688,17 +706,17 @@ export async function fetchStockAnalysis(
       });
 
   const apiPath = `/api/analyze?symbol=${encodeURIComponent(cleanSym)}&exchange=${encodeURIComponent(exchange)}`;
-  const liveFetchPromise = getQuotaRequestHeaders().then((quotaHeaders) =>
-    fetchFromApiWithFallback(
-      apiPath,
-      { headers: quotaHeaders },
-      API_TIMEOUT_MS
-    )
-  );
+  const analyzeController = new AbortController();
+  const overallTimer = window.setTimeout(() => analyzeController.abort(), ANALYZE_TIMEOUT_MS);
 
   let res: Response;
   try {
-    res = await liveFetchPromise;
+    const quotaHeaders = await getQuotaRequestHeaders();
+    res = await fetchFromApiWithFallback(
+      apiPath,
+      { headers: quotaHeaders, signal: analyzeController.signal },
+      ANALYZE_TIMEOUT_MS
+    );
   } catch (err) {
     const edgeCached =
       (await edgeCachePromise) || (await getEdgeCachedStockAnalysisFallback(cleanSym, exchange));
@@ -707,6 +725,8 @@ export async function fetchStockAnalysis(
     }
     console.warn(`[MukiSoft API] /api/analyze network/timeout for ${cleanSym} (${exchange}):`, err);
     throw new DataUnavailableError(DATA_UNAVAILABLE_BN);
+  } finally {
+    window.clearTimeout(overallTimer);
   }
 
   const data = await res.json().catch(() => null);

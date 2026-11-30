@@ -147,13 +147,14 @@ export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = t
       if (
         error instanceof QuotaExceededError ||
         error instanceof StockNotFoundError ||
-        error instanceof DataUnavailableError
+        error instanceof DataUnavailableError ||
+        (error instanceof DOMException && error.name === 'AbortError')
       ) {
         return false;
       }
-      return failureCount < 2;
+      return failureCount < 1;
     },
-    retryDelay: (attemptIndex) => Math.min(5_000, 2_500 + attemptIndex * 1_500),
+    retryDelay: 2_000,
   });
 
   // Never show cached data if the user hit the free quota limit or live data is unavailable

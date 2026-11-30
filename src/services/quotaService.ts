@@ -7,13 +7,14 @@
 
 import { getDeviceFingerprintHash } from '../utils/deviceFingerprint';
 import { toBanglaDigits } from '../utils/quantConsensus';
-import { API_BASE_URL as DEFAULT_API_BASE } from '../utils/apiBaseUrl';
+import { API_BASE_URL as DEFAULT_API_BASE, getCandidateApiUrls } from '../utils/apiBaseUrl';
 import { BDAPPS_API_BASE, getBdappsSession, isSessionActive } from './bdappsService';
 
 export const FREE_QUOTA_LIMIT = 2;
 export const QUOTA_WINDOW_SECONDS = 86_400; // 24 hours
 export const QUOTA_STORAGE_KEY = 'ms_free_quota_state_v1';
 export const QUOTA_UPDATED_EVENT = 'ms-free-quota-updated';
+export const QUOTA_REQUEST_TIMEOUT_MS = 3_500;
 
 function resolveQuotaEndpointUrl(rawEnvUrl?: string): string {
   const candidate = String(rawEnvUrl || '').trim();
@@ -190,7 +191,7 @@ export async function getQuotaRequestHeaders(): Promise<Record<string, string>> 
 async function postSingleQuotaUrl(
   url: string,
   body: Record<string, unknown>,
-  timeoutMs = 8_000
+  timeoutMs = QUOTA_REQUEST_TIMEOUT_MS
 ): Promise<{ status: number; data: Record<string, unknown> } | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -237,16 +238,27 @@ async function postSingleQuotaUrl(
 
 async function postQuotaEndpoint(
   body: Record<string, unknown>,
-  timeoutMs = 8_000
+  timeoutMs = QUOTA_REQUEST_TIMEOUT_MS
 ): Promise<{ status: number; data: Record<string, unknown> } | null> {
-  const primary = await postSingleQuotaUrl(QUOTA_ENDPOINT_URL, body, timeoutMs);
-  if (primary) return primary;
+  // Primary: fast Render SQLite /api/free-quota (~200ms, strict 3.5s cap) so slow cPanel PHP never stalls /analyzer
+  const renderUrls = getCandidateApiUrls('/api/free-quota');
+  for (const url of renderUrls) {
+    const res = await postSingleQuotaUrl(url, body, timeoutMs);
+    if (res) return res;
+  }
 
-  if (FALLBACK_QUOTA_ENDPOINT_URL !== QUOTA_ENDPOINT_URL) {
+  // Fallback: cPanel PHP quota endpoint (capped at 3.5s)
+  if (!renderUrls.includes(QUOTA_ENDPOINT_URL)) {
+    const phpRes = await postSingleQuotaUrl(QUOTA_ENDPOINT_URL, body, timeoutMs);
+    if (phpRes) return phpRes;
+  }
+  if (FALLBACK_QUOTA_ENDPOINT_URL !== QUOTA_ENDPOINT_URL && !renderUrls.includes(FALLBACK_QUOTA_ENDPOINT_URL)) {
     return postSingleQuotaUrl(FALLBACK_QUOTA_ENDPOINT_URL, body, timeoutMs);
   }
   return null;
 }
+
+let _inflightStatusPromise: Promise<FreeQuotaState> | null = null;
 
 /**
  * Fetches authoritative 24-hour quota status from the backend without consuming a credit.
@@ -259,18 +271,28 @@ export async function fetchServerQuotaStatus(): Promise<FreeQuotaState> {
     return syncQuotaState(createDefaultQuotaState(true));
   }
 
-  const deviceHash = await getDeviceFingerprintHash();
-  const res = await postQuotaEndpoint({
-    action: 'status',
-    deviceHash,
-  });
-
-  if (res) {
-    const normalized = normalizeQuotaPayload(res.data, 'server');
-    return syncQuotaState(normalized);
+  if (_inflightStatusPromise) {
+    return _inflightStatusPromise;
   }
 
-  return readStoredQuotaState();
+  _inflightStatusPromise = (async () => {
+    const deviceHash = await getDeviceFingerprintHash();
+    const res = await postQuotaEndpoint({
+      action: 'status',
+      deviceHash,
+    });
+
+    if (res) {
+      const normalized = normalizeQuotaPayload(res.data, 'server');
+      return syncQuotaState(normalized);
+    }
+
+    return readStoredQuotaState();
+  })().finally(() => {
+    _inflightStatusPromise = null;
+  });
+
+  return _inflightStatusPromise;
 }
 
 /**

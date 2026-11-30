@@ -150,6 +150,7 @@ BDAPPS_HTTP_HEADERS = {
     "Connection": "close",
 }
 BDAPPS_CHECK_TIMEOUT = 8.0
+BDAPPS_QUOTA_CHECK_TIMEOUT = 3.5
 
 SECTOR_CATALOG: dict[str, list[str]] = {
     "Pharmaceuticals & Chemicals": [
@@ -160,13 +161,13 @@ SECTOR_CATALOG: dict[str, list[str]] = {
     "Bank": [
         "BRACBANK", "CITYBANK", "DUTCHBANGL", "EBL", "PUBALIBANK", "PRIMEBANK",
         "MTB", "UCB", "BANKASIA", "DHAKABANK", "IFIC", "JAMUNABANK",
-        "NCCBANK", "TRUSTBANK", "UTTARABANK", "ISLAMIBANK",
+        "NCCBANK", "TRUSTBANK", "UTTARABANK", "ISLAMIBANK", "ABBANK", "NBL",
     ],
     "Telecommunication": ["GP", "ROBI", "BSCPLC"],
     "Engineering": [
         "WALTONHIL", "BSRMSTEEL", "BSRMLTD", "GPHISPAT", "SINGERBD", "RUNNERAUTO",
         "BBSCABLES", "BDLAMPS", "IFADAUTOS", "KDSALTD", "MIRAKHTER", "NAHEEACP",
-        "NPOLYMER", "RENWICKJA", "SSSTEEL",
+        "NPOLYMER", "RENWICKJA", "SSSTEEL", "AFTABAUTO",
     ],
     "Fuel & Power": [
         "UPGDCL", "SUMITPOWER", "MJLBD", "JAMUNAOIL", "MPETROLEUM", "PADMAOIL",
@@ -192,6 +193,22 @@ SECTOR_CATALOG: dict[str, list[str]] = {
     "Insurance": [
         "DELTALIFE", "GREENDELT", "RELIANCINS", "PRAGATIINS", "PRAGATILIF",
         "PIONEERINS", "EASTLAND", "NITOLINS", "SONALILIFE",
+    ],
+    "Services & Real Estate": [
+        "BSC", "EHL", "SAIFPOWER", "SAMORITA", "SAPORTL",
+    ],
+    "Travel & Leisure": [
+        "PENINSULA", "SEAPEARL", "UNIQUEHRL",
+    ],
+    "Tannery & Footwear": [
+        "APEXFOOT", "BATASHOE", "FORTUNE", "LEGACYFOOT", "SAMATALETH",
+    ],
+    "Paper, Printing & Packaging": [
+        "BPML", "HAKKANIPUL", "KPPL", "MONOSPOOL", "PAPERPROC", "SONALIPAPR",
+    ],
+    "Miscellaneous": [
+        "AMANFEED", "ARAMIT", "BERGERPBL", "BEXIMCO", "GQBALLPEN",
+        "KBPPWBIL", "MIRACLEIND", "NFML", "SAVAREFR", "SINOBANGLA", "USMANIAGL",
     ],
 }
 
@@ -718,6 +735,7 @@ async def _check_bdapps_status_detailed(
     mobile: str | None,
     *,
     bypass_cache: bool = False,
+    timeout_seconds: float | None = None,
 ) -> tuple[bool | None, str]:
     normalized_mobile = _normalize_bd_mobile(mobile, subscriber_id)
     if not normalized_mobile:
@@ -736,11 +754,12 @@ async def _check_bdapps_status_detailed(
         logger.warning("Blocked unallowlisted BDAPPS_API_BASE host: %s", BDAPPS_API_BASE)
         return None, "UNALLOWLISTED"
 
+    eff_timeout = timeout_seconds if timeout_seconds is not None else max(UPSTREAM_HTTP_TIMEOUT, BDAPPS_CHECK_TIMEOUT)
     status_code, payload, last_exc = await _post_bdapps_php(
         candidates,
         f"check_subscription.php?_t={int(time.time() * 1000)}",
         {"user_mobile": normalized_mobile},
-        timeout_seconds=max(UPSTREAM_HTTP_TIMEOUT, BDAPPS_CHECK_TIMEOUT),
+        timeout_seconds=eff_timeout,
     )
     if status_code == 200 and isinstance(payload, dict):
         raw_status = str(payload.get("subscriptionStatus", "")).strip().upper()
@@ -769,16 +788,49 @@ async def _check_bdapps_status_detailed(
     return None, "NETWORK_ERROR"
 
 
+def _has_local_active_subscriber_session(
+    subscriber_id: str | None,
+    mobile: str | None,
+) -> bool:
+    """Fast local SQLite/JSON subscriber fallback when cPanel PHP exceeds 3.5s."""
+    normalized_mobile = _normalize_bd_mobile(mobile, subscriber_id)
+    if not normalized_mobile:
+        return False
+    sub_key = _subscriber_key(normalized_mobile)
+    if is_subscriber_revoked(sub_key, within_seconds=120):
+        return False
+    with _SESSION_STORE_LOCK:
+        store = _load_session_store_unlocked()
+        entry = store.get(sub_key)
+        return isinstance(entry, dict) and bool(entry.get("sessionToken"))
+
+
 async def verify_bdapps_subscriber(
     subscriber_id: str | None,
     mobile: str | None,
 ) -> bool:
     """
     Verifies a claimed BDApps Robi & Cirkle subscriber server-side against
-    check_subscription.php (allowlisted HTTPS host) so spoofed headers cannot bypass quota.
+    check_subscription.php with a strict 3.5s cap so slow cPanel responses never
+    stall /api/analyze; falls back immediately to local session/SQLite store.
     """
-    is_active, _ = await _check_bdapps_status_detailed(subscriber_id, mobile)
-    return bool(is_active)
+    normalized_mobile = _normalize_bd_mobile(mobile, subscriber_id)
+    if not normalized_mobile:
+        return False
+    try:
+        is_active, _ = await asyncio.wait_for(
+            _check_bdapps_status_detailed(
+                subscriber_id,
+                mobile,
+                timeout_seconds=BDAPPS_QUOTA_CHECK_TIMEOUT,
+            ),
+            timeout=BDAPPS_QUOTA_CHECK_TIMEOUT,
+        )
+        if is_active is not None:
+            return bool(is_active)
+    except (asyncio.TimeoutError, Exception) as exc:
+        logger.warning("BDApps quota pre-check timed out/failed (>%.1fs): %s", BDAPPS_QUOTA_CHECK_TIMEOUT, exc)
+    return _has_local_active_subscriber_session(subscriber_id, mobile)
 
 
 def _subscribed_quota_payload() -> dict[str, Any]:
