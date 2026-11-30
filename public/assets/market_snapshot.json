@@ -1,16 +1,16 @@
 {
   "schema_version": 2,
-  "generated_at_bst": "01 Dec 2026, 03:40 AM",
+  "generated_at_bst": "01 Dec 2026, 04:12 AM",
   "trading_date": "2026-11-30",
   "market_status": "closing",
   "indices": {
     "dsex": "5,564.26",
-    "dsex_change": 33.99,
-    "dsex_change_pct": 0.62,
-    "ds30": "2,099.49",
-    "ds30_change": 8.72,
-    "ds30_change_pct": 0.42,
-    "dses": "1,065.31"
+    "dsex_change": 3.88,
+    "dsex_change_pct": 0.07,
+    "ds30": "2,103.24",
+    "ds30_change": 3.75,
+    "ds30_change_pct": 0.18,
+    "dses": "1,068.28"
   },
   "session": {
     "is_live": false,
@@ -20,7 +20,7 @@
     "badge": "মার্কেট বন্ধ - সর্বশেষ ৩:০৫ PM ক্লোজিং ডেটা লকড • পরবর্তী সেশন সকাল ১০:০০টা BST",
     "headline": "আগামী কার্যদিবসের Strong Bullish Setup পর্যবেক্ষণ তালিকা",
     "subtext": "সর্বশেষ ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত গবেষণামূলক তালিকা",
-    "bd_time": "01 Dec 2026, 03:40 AM"
+    "bd_time": "01 Dec 2026, 04:12 AM"
   },
   "picks": []
 }
