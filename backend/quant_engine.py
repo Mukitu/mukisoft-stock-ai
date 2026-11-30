@@ -395,6 +395,7 @@ def analyze_ohlcv_dataframe(
     exchange: str,
     df: pd.DataFrame,
     source_label: str = "Real-time Historical OHLCV",
+    max_history_bars: int = 260,
 ) -> dict[str, Any]:
     """Full synchronized pipeline: genuine indicators -> XGBoost ML -> 20-indicator consensus."""
     enriched_df = compute_timeseries_indicators(df)
@@ -411,7 +412,7 @@ def analyze_ohlcv_dataframe(
     latest_volume = int(max(0.0, float(latest.get("volume", 0.0) or 0.0)))
     vol_ratio = round(float(latest.get("vol_ratio", 1.0) or 1.0), 2)
 
-    tail = enriched_df.tail(60)
+    tail = enriched_df.tail(max(1, int(max_history_bars)))
     ohlcv_history = []
     for idx, row in tail.iterrows():
         date_val = str(row["date"])[:10] if "date" in row and pd.notna(row["date"]) else (

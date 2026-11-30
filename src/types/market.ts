@@ -1,5 +1,6 @@
 export type Exchange = 'DSE' | 'CSE';
 export type ActionType = 'BUY' | 'HOLD' | 'SELL' | 'SIDEWAYS';
+export type TerminalTimeframe = '1m' | '1D' | '1W';
 
 export interface OhlcvPoint {
   date: string;
@@ -69,6 +70,7 @@ export interface StockAnalysis {
   indicators: TechnicalIndicators;
   ai_analysis_bn: string;
   chart_history: OhlcvPoint[];
+  intraday_history?: OhlcvPoint[];
   data_source: string;
   is_stale?: boolean;
   volume?: number;

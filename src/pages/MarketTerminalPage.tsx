@@ -1,20 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Loader2, Lock, RefreshCw, RotateCcw } from 'lucide-react';
-import type { Exchange } from '../types/market';
+import { Loader2, RefreshCw, RotateCcw } from 'lucide-react';
+import type { Exchange, TerminalTimeframe } from '../types/market';
 import { DSE_CSE_SECTORS, findSectorBySymbol } from '../data/symbolCatalog';
-import { useStockAnalysis } from '../hooks/useMarketQueries';
-import { useFreeQuota } from '../hooks/useFreeQuota';
+import { useMarketTerminalHistory } from '../hooks/useMarketQueries';
 import {
   TradingViewTerminal,
   type TerminalIndicatorToggles,
 } from '../components/charts/TradingViewTerminal';
-import { FreeQuotaPaywallModal } from '../components/bdapps/FreeQuotaPaywallModal';
-import { buildStructuredBanglaReport } from '../utils/quantConsensus';
+import { buildStructuredBanglaReport, toBanglaDigits } from '../utils/quantConsensus';
+import { buildTimeframeOhlcv } from '../utils/chartTimeframes';
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
-import { QuotaExceededError } from '../services/quotaService';
 
 const SECTOR_NAMES = Object.keys(DSE_CSE_SECTORS);
+const TIMEFRAME_OPTIONS: { value: TerminalTimeframe; label: string; desc: string }[] = [
+  { value: '1m', label: '1m', desc: 'ইন্ট্রাডে' },
+  { value: '1D', label: '1D', desc: 'দৈনিক' },
+  { value: '1W', label: '1W', desc: 'সাপ্তাহিক' },
+];
 
 export function MarketTerminalPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -27,26 +30,17 @@ export function MarketTerminalPage() {
     return SECTOR_NAMES.includes(found) ? found : SECTOR_NAMES[0];
   });
   const [symbol, setSymbol] = useState<string>(initialSymbol);
+  const [timeframe, setTimeframe] = useState<TerminalTimeframe>('1D');
   const [resetCounter, setResetCounter] = useState(0);
 
+  // All technical indicators start OFF by default for a clean pure candlestick chart
   const [toggles, setToggles] = useState<TerminalIndicatorToggles>({
-    sma: true,
-    ema: true,
-    bb: true,
-    vol: true,
-    rsi: true,
+    sma: false,
+    ema: false,
+    bb: false,
+    vol: false,
+    rsi: false,
   });
-
-  const [authorizedKey, setAuthorizedKey] = useState<string>('');
-  const [isAuthorizingQuota, setIsAuthorizingQuota] = useState(false);
-  const [quotaBlocked, setQuotaBlocked] = useState(false);
-  const [paywallOpen, setPaywallOpen] = useState(false);
-  const {
-    isSubscribed,
-    liveResetSeconds,
-    authorizeSymbolAnalysis,
-    markSubscribed,
-  } = useFreeQuota();
 
   // Sync URL query params when navigating to /market?symbol=...&exchange=...
   useEffect(() => {
@@ -55,101 +49,44 @@ export function MarketTerminalPage() {
     if (qSym && (qSym !== symbol || qExch !== exchange)) {
       setSymbol(qSym);
       setExchange(qExch);
-      setQuotaBlocked(false);
-      setAuthorizedKey('');
       const found = findSectorBySymbol(qSym);
       if (SECTOR_NAMES.includes(found)) setSector(found);
     }
   }, [searchParams, symbol, exchange]);
 
-  // For active subscribers opening /market directly (e.g., from Dashboard or Navbar),
-  // automatically load the default sector stock instead of leaving an empty placeholder.
+  // Automatically load the default sector stock when opening /market directly without consuming any quota
   useEffect(() => {
-    if (isSubscribed && !symbol) {
+    if (!symbol) {
       const defaultSym =
         DSE_CSE_SECTORS[sector]?.[0] || DSE_CSE_SECTORS[SECTOR_NAMES[0]]?.[0] || '';
       if (defaultSym) setSymbol(defaultSym);
     }
-  }, [isSubscribed, symbol, sector]);
-
-  const currentQueryKey = symbol ? `${exchange}:${symbol}` : '';
-  const canRunLiveQuery =
-    symbol.length > 0 &&
-    !quotaBlocked &&
-    (isSubscribed || authorizedKey === currentQueryKey);
+  }, [symbol, sector]);
 
   const {
-    data: rawAnalysis,
+    data: analysis,
     isFetching,
     isError,
     error: queryError,
     refetch,
-  } = useStockAnalysis(symbol, exchange, canRunLiveQuery);
-  const isQuotaError = !isSubscribed && (quotaBlocked || queryError instanceof QuotaExceededError);
-  const analysis = isQuotaError ? undefined : rawAnalysis;
+  } = useMarketTerminalHistory(symbol, exchange, symbol.length > 0, timeframe === '1m');
+
   const report = analysis ? buildStructuredBanglaReport(analysis) : null;
 
-  const authorizeLiveSymbol = useCallback(
-    async (sym: string, exch: Exchange) => {
-      const clean = sym.trim().toUpperCase();
-      if (!clean) return;
-      const key = `${exch}:${clean}`;
-
-      if (isSubscribed) {
-        setQuotaBlocked(false);
-        setAuthorizedKey(key);
-        return;
-      }
-
-      setIsAuthorizingQuota(true);
-      try {
-        const res = await authorizeSymbolAnalysis(clean);
-        if (!res.allowed) {
-          setQuotaBlocked(true);
-          setAuthorizedKey('');
-          setPaywallOpen(true);
-          return;
-        }
-        setQuotaBlocked(false);
-        setAuthorizedKey(key);
-      } finally {
-        setIsAuthorizingQuota(false);
-      }
-    },
-    [authorizeSymbolAnalysis, isSubscribed]
+  const timeframeOhlcv = useMemo(
+    () =>
+      buildTimeframeOhlcv(
+        analysis?.chart_history || [],
+        timeframe,
+        symbol,
+        analysis?.current_price,
+        analysis?.intraday_history
+      ),
+    [analysis, timeframe, symbol]
   );
-
-  // Authorize initial symbol or deep-link/dropdown changes through server-enforced 24h quota
-  useEffect(() => {
-    if (!symbol || quotaBlocked) return;
-    if (isSubscribed) {
-      setQuotaBlocked(false);
-      setAuthorizedKey(`${exchange}:${symbol}`);
-      return;
-    }
-    if (authorizedKey === `${exchange}:${symbol}`) {
-      return;
-    }
-    void authorizeLiveSymbol(symbol, exchange);
-  }, [symbol, exchange, isSubscribed, authorizedKey, quotaBlocked, authorizeLiveSymbol]);
-
-  useEffect(() => {
-    if (isSubscribed) {
-      setQuotaBlocked(false);
-      setPaywallOpen(false);
-      return;
-    }
-    if (queryError instanceof QuotaExceededError) {
-      setQuotaBlocked(true);
-      setAuthorizedKey('');
-      setPaywallOpen(true);
-    }
-  }, [isSubscribed, queryError]);
 
   const updateSelection = (nextSym: string, nextExch: Exchange) => {
     const clean = nextSym.trim().toUpperCase();
-    setQuotaBlocked(false);
-    setAuthorizedKey('');
     setSymbol(clean);
     setExchange(nextExch);
     setSearchParams(clean ? { symbol: clean, exchange: nextExch } : { exchange: nextExch });
@@ -169,7 +106,7 @@ export function MarketTerminalPage() {
 
   return (
     <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 space-y-5">
-      {/* Toolbar: Exchange, Sector, Pair & Indicators */}
+      {/* Toolbar: Exchange, Sector, Pair, Timeframe & Indicators */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
           <div className="lg:col-span-2">
@@ -246,27 +183,61 @@ export function MarketTerminalPage() {
           </div>
         </div>
 
-        {/* Indicator Toggle Bar */}
+        {/* Timeframe & Indicator Toggle Bar */}
         <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-600 mr-1">ইন্ডিকেটর:</span>
-            {indicatorButtons.map((btn) => {
-              const active = toggles[btn.key];
-              return (
-                <button
-                  key={btn.key}
-                  type="button"
-                  onClick={() => toggleKey(btn.key)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-slate-50 text-slate-500 border-slate-200 hover:text-slate-800'
-                  }`}
-                >
-                  {active ? 'ON' : 'OFF'} · {btn.label}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-4">
+            {/* Timeframe Selector (1m, 1D, 1W) */}
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-600">টাইমফ্রেম:</span>
+              <div
+                role="group"
+                aria-label="Chart Timeframe"
+                className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200"
+              >
+                {TIMEFRAME_OPTIONS.map((tf) => {
+                  const active = timeframe === tf.value;
+                  return (
+                    <button
+                      key={tf.value}
+                      type="button"
+                      onClick={() => setTimeframe(tf.value)}
+                      aria-pressed={active}
+                      title={`${tf.label} (${tf.desc})`}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-blue-700 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tf.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Indicator Pills (OFF by default) */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-600 mr-1">ইন্ডিকেটর:</span>
+              {indicatorButtons.map((btn) => {
+                const active = toggles[btn.key];
+                return (
+                  <button
+                    key={btn.key}
+                    type="button"
+                    onClick={() => toggleKey(btn.key)}
+                    aria-pressed={active}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-500 border-slate-200 hover:text-slate-800'
+                    }`}
+                  >
+                    {active ? 'ON' : 'OFF'} · {btn.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <button
@@ -327,16 +298,23 @@ export function MarketTerminalPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
           <div className="flex flex-wrap items-center gap-3">
             <strong className="text-slate-900">
-              {symbol ? `${symbol} (${exchange}) — Technical Candlestick Terminal` : 'DSE / CSE Technical Candlestick Terminal'}
+              {symbol
+                ? `${symbol} (${exchange}) — Technical Candlestick Terminal`
+                : 'DSE / CSE Technical Candlestick Terminal'}
             </strong>
+            {timeframeOhlcv.length > 0 && (
+              <span className="text-[11px] font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                {timeframe} · {toBanglaDigits(timeframeOhlcv.length)} ক্যান্ডেল
+              </span>
+            )}
             {analysis?.is_stale && (
               <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
                 সর্বশেষ ক্লোজিং ক্যাশ
               </span>
             )}
-            <span className="text-amber-600 font-semibold">SMA(20)</span>
-            <span className="text-sky-600 font-semibold">EMA(20)</span>
-            <span className="text-purple-600 font-semibold">BB(20,2)</span>
+            {toggles.sma && <span className="text-amber-600 font-semibold">SMA(20)</span>}
+            {toggles.ema && <span className="text-sky-600 font-semibold">EMA(20)</span>}
+            {toggles.bb && <span className="text-purple-600 font-semibold">BB(20,2)</span>}
           </div>
           <span>মাউস হুইল দিয়ে জুম ও ড্র্যাগ করে স্ক্রল করুন</span>
         </div>
@@ -345,27 +323,13 @@ export function MarketTerminalPage() {
           <div className="py-16 text-center text-sm text-slate-600">
             লাইভ ক্যান্ডেলস্টিক চার্ট ও সূচক দেখতে উপরের তালিকা থেকে একটি কোম্পানি নির্বাচন করুন।
           </div>
-        ) : (isFetching || isAuthorizingQuota) && !analysis ? (
+        ) : isFetching && !analysis ? (
           <div className="py-16 text-center space-y-3">
             <Loader2 className="w-8 h-8 text-blue-700 animate-spin mx-auto" />
             <p className="text-sm font-semibold text-slate-800">{LIVE_FEED_WAITING_BN}</p>
             <p className="text-xs text-slate-500">
-              {symbol} ({exchange})-এর সর্বশেষ ক্যান্ডেলস্টিক OHLCV ও ২০টি ইন্ডিকেটর লোড হচ্ছে...
+              {symbol} ({exchange})-এর পূর্ণ ঐতিহাসিক ক্যান্ডেলস্টিক OHLCV ডেটা লোড হচ্ছে...
             </p>
-          </div>
-        ) : isQuotaError ? (
-          <div className="py-14 text-center space-y-3">
-            <Lock className="w-7 h-7 text-amber-600 mx-auto" />
-            <p className="text-sm font-bold text-slate-900">
-              আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে!
-            </p>
-            <button
-              type="button"
-              onClick={() => setPaywallOpen(true)}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer"
-            >
-              <span>Robi &amp; Cirkle দিয়ে আনলক করুন</span>
-            </button>
           </div>
         ) : isError && !analysis ? (
           <div className="py-14 text-center space-y-3">
@@ -383,8 +347,10 @@ export function MarketTerminalPage() {
           </div>
         ) : (
           <TradingViewTerminal
-            ohlcv={analysis?.chart_history || []}
+            ohlcv={timeframeOhlcv}
             toggles={toggles}
+            timeframe={timeframe}
+            symbol={symbol}
             resetSignal={resetCounter}
           />
         )}
@@ -409,19 +375,6 @@ export function MarketTerminalPage() {
           </Link>
         </section>
       )}
-      <FreeQuotaPaywallModal
-        isOpen={!isSubscribed && paywallOpen}
-        resetInSeconds={liveResetSeconds}
-        requestedSymbol={symbol || undefined}
-        onClose={() => setPaywallOpen(false)}
-        onSubscribed={() => {
-          markSubscribed();
-          setQuotaBlocked(false);
-          if (symbol) setAuthorizedKey(`${exchange}:${symbol}`);
-          setPaywallOpen(false);
-          void refetch();
-        }}
-      />
     </main>
   );
 }

@@ -206,6 +206,79 @@ _SESSION_TTL_MS = 30 * 24 * 3600 * 1000  # 30 days
 _WARM_LOOKUP_LOCK = threading.Lock()
 _WARM_SYMBOL_LOOKUP: dict[str, dict[str, dict[str, Any]]] = {"DSE": {}, "CSE": {}}
 _WARM_LOOKUP_UPDATED_TS: float = 0.0
+_INTRADAY_TICKS_LOCK = threading.Lock()
+_INTRADAY_TICKS: dict[tuple[str, str], dict[str, Any]] = {}
+
+
+def _record_intraday_tick(exchange: str, symbol: str, quote: dict[str, Any] | None) -> None:
+    """Records live intraday price/volume ticks per minute during BST trading hours."""
+    if not quote:
+        return
+    now_bst = get_bst_now()
+    session = get_bd_market_session(now_bst)
+    if not session["is_live"]:
+        return
+    price = _parse_float(quote.get("close") or quote.get("ltp"))
+    if price <= 0:
+        return
+    today_iso = now_bst.date().isoformat()
+    minute_iso = now_bst.strftime("%Y-%m-%dT%H:%M:00+06:00")
+    cum_vol = max(0.0, _parse_float(quote.get("volume")))
+    key = (exchange.upper(), symbol.strip().upper())
+
+    with _INTRADAY_TICKS_LOCK:
+        bucket = _INTRADAY_TICKS.get(key)
+        if not bucket or bucket.get("date") != today_iso:
+            _INTRADAY_TICKS[key] = {
+                "date": today_iso,
+                "last_cum_vol": cum_vol,
+                "ticks": [
+                    {
+                        "date": minute_iso,
+                        "open": round(price, 2),
+                        "high": round(price, 2),
+                        "low": round(price, 2),
+                        "close": round(price, 2),
+                        "volume": int(cum_vol) if cum_vol > 0 else 0,
+                    }
+                ],
+            }
+            return
+
+        ticks: list[dict[str, Any]] = bucket["ticks"]
+        last_cum_vol = float(bucket.get("last_cum_vol") or 0.0)
+        vol_delta = int(max(0.0, cum_vol - last_cum_vol)) if cum_vol >= last_cum_vol else 0
+        bucket["last_cum_vol"] = max(last_cum_vol, cum_vol)
+
+        if ticks and ticks[-1]["date"] == minute_iso:
+            last_bar = ticks[-1]
+            last_bar["high"] = round(max(float(last_bar["high"]), price), 2)
+            last_bar["low"] = round(min(float(last_bar["low"]), price), 2)
+            last_bar["close"] = round(price, 2)
+            last_bar["volume"] = int(last_bar["volume"]) + vol_delta
+        else:
+            prev_close = float(ticks[-1]["close"]) if ticks else price
+            ticks.append(
+                {
+                    "date": minute_iso,
+                    "open": round(prev_close, 2),
+                    "high": round(max(prev_close, price), 2),
+                    "low": round(min(prev_close, price), 2),
+                    "close": round(price, 2),
+                    "volume": vol_delta,
+                }
+            )
+            if len(ticks) > 360:
+                del ticks[:-360]
+
+
+def _get_intraday_ticks(exchange: str, symbol: str) -> list[dict[str, Any]]:
+    key = (exchange.upper(), symbol.strip().upper())
+    with _INTRADAY_TICKS_LOCK:
+        bucket = _INTRADAY_TICKS.get(key)
+        if not bucket:
+            return []
+        return [dict(item) for item in bucket.get("ticks", [])]
 
 
 def cache_get(key: str) -> Any | None:
@@ -1023,7 +1096,7 @@ def save_symbol_ohlcv_cache(
             "source_label": source_label,
             "cached_at_bst": get_bst_now().strftime("%d %b %Y, %I:%M %p"),
             "updated_ts": int(time.time()),
-            "rows": norm.tail(120).to_dict(orient="records"),
+            "rows": norm.tail(260).to_dict(orient="records"),
         }
         fd, tmp_path = tempfile.mkstemp(dir=str(SYMBOL_CACHE_DIR), suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
@@ -1439,7 +1512,7 @@ def _fetch_bdshare_history_sync(symbol: str) -> pd.DataFrame | None:
         return None
     try:
         end_date = get_bst_now().date()
-        start_date = end_date - dt.timedelta(days=125)
+        start_date = end_date - dt.timedelta(days=370)
         df = get_basic_historical_data(str(start_date), str(end_date), symbol)
         if df is not None and len(df) > 0:
             norm = _normalize_ohlcv_df(df.reset_index())
@@ -1996,6 +2069,10 @@ async def refresh_warm_symbol_lookup(force: bool = False) -> dict[str, int]:
                     _WARM_SYMBOL_LOOKUP["CSE"][sym] = {**dse_q, "parity_synced": True, "parity_source": "DSE"}
         if updated:
             _WARM_LOOKUP_UPDATED_TS = time.time()
+            for sym, dse_q in dse_map.items():
+                _record_intraday_tick("DSE", sym, dse_q)
+            for sym, cse_q in cse_clean.items():
+                _record_intraday_tick("CSE", sym, cse_q)
 
     disk_synced = 0
     if updated:
@@ -2285,9 +2362,10 @@ async def _fetch_dynamic_ohlcv_with_status(
             max_age_sec = 259_200
         else:
             max_age_sec = 86_400
-        if len(cached_df) >= 15 and cached_ts > 0 and (time.time() - cached_ts) <= max_age_sec:
+        if len(cached_df) >= 60 and cached_ts > 0 and (time.time() - cached_ts) <= max_age_sec:
             merged_fast = _merge_quote_into_df(cached_df, live_quote)
             if merged_fast is not None and len(merged_fast) > 0:
+                _record_intraday_tick(exchange, symbol, live_quote)
                 merged_label = f"{cached_label} + {quote_source}"
                 if (
                     abs(float(merged_fast.iloc[-1]["close"]) - float(cached_df.iloc[-1]["close"])) > 1e-6
@@ -2425,7 +2503,8 @@ async def _fetch_dynamic_ohlcv_with_status(
         source_parts.append(quote_source)
     source_label = " + ".join(source_parts) if source_parts else f"Official {exchange} {session_tag} Feed"
 
-    if not is_stale:
+    if not is_stale and live_quote is not None:
+        _record_intraday_tick(exchange, symbol, live_quote)
         save_symbol_ohlcv_cache(exchange, symbol, final_df, source_label)
     return final_df, source_label, is_stale
 
@@ -2456,6 +2535,7 @@ async def fetch_and_analyze_stock(symbol: str, exchange: str) -> dict[str, Any] 
         if not price_stale and not board_newer:
             out = {k: v for k, v in cached.items() if k != "_cached_ts"}
             out["session"] = session
+            out["intraday_history"] = _get_intraday_ticks(exchange, symbol)
             return out
         _TTL_CACHE.pop(cache_key, None)
 
@@ -2483,6 +2563,7 @@ async def fetch_and_analyze_stock(symbol: str, exchange: str) -> dict[str, Any] 
         result["ai_analysis_bn"] = build_deterministic_bangla_advice(result)
     result["session"] = session
     result["is_stale"] = is_stale
+    result["intraday_history"] = _get_intraday_ticks(exchange, symbol)
     cache_entry = {**result, "_cached_ts": time.time()}
     cache_set(cache_key, cache_entry, ttl_seconds=(60 if is_stale else (180 if session["is_live"] else 600)))
     return result
@@ -3075,6 +3156,29 @@ async def free_quota_check(
         return state
 
     return get_quota_status(client_ip, device_hash)
+
+
+@app.get("/api/market-history")
+async def get_market_history(
+    symbol: str = Query(..., min_length=1, max_length=20),
+    exchange: Literal["DSE", "CSE"] = Query(default="DSE"),
+):
+    """
+    Quota-free full historical OHLCV + indicator endpoint dedicated to the /market
+    candlestick terminal. Never consumes the user's 2-free-analysis daily quota.
+    """
+    clean_symbol = validate_symbol(symbol)
+    result = await fetch_and_analyze_stock(clean_symbol, exchange)
+    if result:
+        return result
+    return {
+        "symbol": clean_symbol,
+        "exchange": exchange,
+        "data_unavailable": True,
+        "detail": DATA_UNAVAILABLE_BN,
+        "message": DATA_UNAVAILABLE_BN,
+        "session": get_bd_market_session(),
+    }
 
 
 @app.get("/api/analyze")

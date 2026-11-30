@@ -9,6 +9,7 @@ import {
   fetchLiveMarketFromApi,
   fetchLiveTopPicksFromApi,
   fetchMarketLive,
+  fetchMarketTerminalHistory,
   fetchStockAnalysis,
   fetchTopPicks,
   getEdgeCachedStockAnalysis,
@@ -168,6 +169,31 @@ export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = t
     data: effectiveData,
     isLiveRefreshing: Boolean(edgeCachedData && !liveQuery.data && liveQuery.isFetching),
   };
+}
+
+export function useMarketTerminalHistory(
+  symbol: string,
+  exchange: Exchange,
+  enabled = true,
+  is1mActive = false
+) {
+  const cleanSym = symbol.trim().toUpperCase();
+  const session = getBDMarketSession();
+
+  return useQuery({
+    queryKey: ['market-history', exchange, cleanSym],
+    queryFn: () => fetchMarketTerminalHistory(cleanSym, exchange),
+    enabled: enabled && cleanSym.length > 0,
+    staleTime: session.is_live ? 60_000 : 180_000,
+    refetchInterval: session.is_live && is1mActive ? 60_000 : false,
+    retry: (failureCount, error) => {
+      if (error instanceof StockNotFoundError || error instanceof DataUnavailableError) {
+        return false;
+      }
+      return failureCount < 2;
+    },
+    retryDelay: (attemptIndex) => Math.min(5_000, 2_500 + attemptIndex * 1_500),
+  });
 }
 
 export function useManualAnalysisMutation() {

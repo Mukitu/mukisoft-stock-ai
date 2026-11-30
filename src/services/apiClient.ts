@@ -759,6 +759,69 @@ export async function fetchStockAnalysis(
 
 export const analyzeStock = fetchStockAnalysis;
 
+const MIN_TERMINAL_HISTORY_BARS = 15;
+
+/**
+ * Fetches full multi-month/1-year historical OHLCV + indicator metrics for the
+ * /market candlestick terminal from the quota-free `/api/market-history` endpoint.
+ * Never consumes the user's 2-free-analysis quota and never falls back to 2-bar stubs.
+ */
+export async function fetchMarketTerminalHistory(
+  symbol: string,
+  exchange: Exchange
+): Promise<StockAnalysis> {
+  const cleanSym = symbol.trim().toUpperCase();
+  if (!cleanSym) {
+    throw new StockNotFoundError('অনুগ্রহ করে একটি বৈধ কোম্পানির কোড নির্বাচন করুন।', 422);
+  }
+
+  const apiPath = `/api/market-history?symbol=${encodeURIComponent(cleanSym)}&exchange=${encodeURIComponent(exchange)}`;
+  let res: Response;
+  try {
+    res = await fetchFromApiWithFallback(apiPath, {}, API_TIMEOUT_MS);
+  } catch (err) {
+    const fallbackCached = await getEdgeCachedStockAnalysisFallback(cleanSym, exchange);
+    if (fallbackCached && fallbackCached.chart_history.length >= MIN_TERMINAL_HISTORY_BARS) {
+      return fallbackCached;
+    }
+    console.warn(`[MukiSoft API] /api/market-history network/timeout for ${cleanSym} (${exchange}):`, err);
+    throw new DataUnavailableError(DATA_UNAVAILABLE_BN);
+  }
+
+  const data = await res.json().catch(() => null);
+  if (data && data.data_unavailable === true) {
+    const fallbackCached = await getEdgeCachedStockAnalysisFallback(cleanSym, exchange);
+    if (fallbackCached && fallbackCached.chart_history.length >= MIN_TERMINAL_HISTORY_BARS) {
+      return fallbackCached;
+    }
+    throw new DataUnavailableError(
+      (typeof data.message === 'string' && data.message) ||
+        (typeof data.detail === 'string' && data.detail) ||
+        DATA_UNAVAILABLE_BN
+    );
+  }
+
+  if (res.status === 422) {
+    throw new StockNotFoundError(
+      (data && typeof data.detail === 'string' && data.detail) ||
+        `'${cleanSym}' (${exchange}) বৈধ ট্রেডিং কোড নয়।`,
+      res.status
+    );
+  }
+
+  if (!res.ok || !data || !data.current_price) {
+    const fallbackCached = await getEdgeCachedStockAnalysisFallback(cleanSym, exchange);
+    if (fallbackCached && fallbackCached.chart_history.length >= MIN_TERMINAL_HISTORY_BARS) {
+      return fallbackCached;
+    }
+    throw new DataUnavailableError(
+      (data && typeof data.detail === 'string' && data.detail) || DATA_UNAVAILABLE_BN
+    );
+  }
+
+  return normalizeStockAnalysis(data, exchange);
+}
+
 export async function analyzeManualStock(payload: ManualStockPayload): Promise<StockAnalysis> {
   const quotaHeaders = await getQuotaRequestHeaders();
 

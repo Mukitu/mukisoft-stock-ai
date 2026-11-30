@@ -2,12 +2,13 @@ import { useEffect, useRef } from 'react';
 import {
   ColorType,
   CrosshairMode,
+  TickMarkType,
   createChart,
   type IChartApi,
   type ISeriesApi,
   type Time,
 } from 'lightweight-charts';
-import type { OhlcvPoint } from '../../types/market';
+import type { OhlcvPoint, TerminalTimeframe } from '../../types/market';
 import { computeProChartIndicators } from '../../utils/quantConsensus';
 
 export interface TerminalIndicatorToggles {
@@ -18,13 +19,82 @@ export interface TerminalIndicatorToggles {
   rsi: boolean;
 }
 
+const DHAKA_CROSSHAIR_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Dhaka',
+  day: '2-digit',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+const DHAKA_TIME_TICK_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Dhaka',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+const DHAKA_DAY_TICK_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Dhaka',
+  day: '2-digit',
+  month: 'short',
+});
+
+const BUSINESS_DAY_CROSSHAIR_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'UTC',
+  day: '2-digit',
+  month: 'short',
+  year: '2-digit',
+});
+
+function toChartTime(dateStr: string): Time {
+  if (dateStr.includes('T')) {
+    const ms = Date.parse(dateStr);
+    if (Number.isFinite(ms)) {
+      return Math.floor(ms / 1000) as Time;
+    }
+  }
+  return dateStr.slice(0, 10) as Time;
+}
+
+function formatCrosshairTime(time: Time): string {
+  if (typeof time === 'number') {
+    return `${DHAKA_CROSSHAIR_FMT.format(new Date(time * 1000))} BST`;
+  }
+  if (typeof time === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(time)) {
+    const [y, m, d] = time.split('-').map(Number);
+    return BUSINESS_DAY_CROSSHAIR_FMT.format(new Date(Date.UTC(y, (m || 1) - 1, d || 1)));
+  }
+  return String(time);
+}
+
+function formatAxisTickMark(time: Time, tickMarkType: TickMarkType): string | null {
+  if (typeof time === 'number') {
+    const dt = new Date(time * 1000);
+    if (
+      tickMarkType === TickMarkType.Year ||
+      tickMarkType === TickMarkType.Month ||
+      tickMarkType === TickMarkType.DayOfMonth
+    ) {
+      return DHAKA_DAY_TICK_FMT.format(dt);
+    }
+    return DHAKA_TIME_TICK_FMT.format(dt);
+  }
+  return null;
+}
+
 export function TradingViewTerminal({
   ohlcv,
   toggles,
+  timeframe,
+  symbol,
   resetSignal,
 }: {
   ohlcv: OhlcvPoint[];
   toggles: TerminalIndicatorToggles;
+  timeframe: TerminalTimeframe;
+  symbol: string;
   resetSignal: number;
 }) {
   const mainRef = useRef<HTMLDivElement | null>(null);
@@ -60,9 +130,17 @@ export function TradingViewTerminal({
         vertLines: { color: '#F1F5F9' },
         horzLines: { color: '#F1F5F9' },
       },
+      localization: {
+        timeFormatter: formatCrosshairTime,
+      },
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: { borderColor: '#CBD5E1' },
-      timeScale: { borderColor: '#CBD5E1', timeVisible: true },
+      timeScale: {
+        borderColor: '#CBD5E1',
+        timeVisible: timeframe === '1m',
+        secondsVisible: false,
+        tickMarkFormatter: formatAxisTickMark,
+      },
     });
 
     const candles = mainChart.addCandlestickSeries({
@@ -77,22 +155,35 @@ export function TradingViewTerminal({
     const volume = mainChart.addHistogramSeries({
       priceFormat: { type: 'volume' },
       priceScaleId: '',
+      visible: toggles.vol,
     });
     mainChart.priceScale('').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
 
-    const sma = mainChart.addLineSeries({ color: '#D97706', lineWidth: 2, title: 'SMA 20' });
-    const ema = mainChart.addLineSeries({ color: '#0284C7', lineWidth: 2, title: 'EMA 20' });
+    const sma = mainChart.addLineSeries({
+      color: '#D97706',
+      lineWidth: 2,
+      title: 'SMA 20',
+      visible: toggles.sma,
+    });
+    const ema = mainChart.addLineSeries({
+      color: '#0284C7',
+      lineWidth: 2,
+      title: 'EMA 20',
+      visible: toggles.ema,
+    });
     const bbUpper = mainChart.addLineSeries({
       color: 'rgba(126, 34, 206, 0.65)',
       lineWidth: 1,
       lineStyle: 2,
       title: 'BB Upper',
+      visible: toggles.bb,
     });
     const bbLower = mainChart.addLineSeries({
       color: 'rgba(126, 34, 206, 0.65)',
       lineWidth: 1,
       lineStyle: 2,
       title: 'BB Lower',
+      visible: toggles.bb,
     });
 
     const rsiChart = createChart(rsiEl, {
@@ -106,6 +197,9 @@ export function TradingViewTerminal({
       grid: {
         vertLines: { color: '#F1F5F9' },
         horzLines: { color: '#F1F5F9' },
+      },
+      localization: {
+        timeFormatter: formatCrosshairTime,
       },
       rightPriceScale: { borderColor: '#CBD5E1' },
       timeScale: { visible: false },
@@ -146,14 +240,23 @@ export function TradingViewTerminal({
       rsiChartRef.current = null;
       seriesRef.current = {};
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Update time axis granularity cleanly when switching between 1m / 1D / 1W
+  useEffect(() => {
+    mainChartRef.current?.timeScale().applyOptions({
+      timeVisible: timeframe === '1m',
+      secondsVisible: false,
+    });
+  }, [timeframe]);
 
   // Push OHLCV and genuinely calculated 20-period & 14-period indicators into chart series
   useEffect(() => {
     const s = seriesRef.current;
     if (!s.candles || !ohlcv.length) return;
 
-    // Deduplicate and sort strictly ascending by date for lightweight-charts
+    // Deduplicate and sort strictly ascending by timestamp/date for lightweight-charts
     const byDate = new Map<string, OhlcvPoint>();
     for (const pt of ohlcv) {
       if (
@@ -172,7 +275,7 @@ export function TradingViewTerminal({
     if (sorted.length === 0) return;
 
     const candleData = sorted.map((d) => ({
-      time: d.date as Time,
+      time: toChartTime(d.date),
       open: d.open,
       high: d.high,
       low: d.low,
@@ -180,7 +283,7 @@ export function TradingViewTerminal({
     }));
 
     const volumeData = sorted.map((d) => ({
-      time: d.date as Time,
+      time: toChartTime(d.date),
       value: d.volume,
       color: d.close >= d.open ? 'rgba(22, 163, 74, 0.35)' : 'rgba(220, 38, 38, 0.35)',
     }));
@@ -189,15 +292,21 @@ export function TradingViewTerminal({
 
     s.candles.setData(candleData);
     s.volume?.setData(volumeData);
-    s.sma?.setData(inds.sma20.map((p) => ({ time: p.time as Time, value: p.value })));
-    s.ema?.setData(inds.ema20.map((p) => ({ time: p.time as Time, value: p.value })));
-    s.bbUpper?.setData(inds.bbUpper.map((p) => ({ time: p.time as Time, value: p.value })));
-    s.bbLower?.setData(inds.bbLower.map((p) => ({ time: p.time as Time, value: p.value })));
-    s.rsi?.setData(inds.rsi14.map((p) => ({ time: p.time as Time, value: p.value })));
+    s.sma?.setData(inds.sma20.map((p) => ({ time: toChartTime(p.time), value: p.value })));
+    s.ema?.setData(inds.ema20.map((p) => ({ time: toChartTime(p.time), value: p.value })));
+    s.bbUpper?.setData(inds.bbUpper.map((p) => ({ time: toChartTime(p.time), value: p.value })));
+    s.bbLower?.setData(inds.bbLower.map((p) => ({ time: toChartTime(p.time), value: p.value })));
+    s.rsi?.setData(inds.rsi14.map((p) => ({ time: toChartTime(p.time), value: p.value })));
 
     mainChartRef.current?.timeScale().fitContent();
     rsiChartRef.current?.timeScale().fitContent();
-  }, [ohlcv]);
+
+    const rafId = window.requestAnimationFrame(() => {
+      mainChartRef.current?.timeScale().fitContent();
+      rsiChartRef.current?.timeScale().fitContent();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [ohlcv, timeframe, symbol]);
 
   // Toggle visibility without destroying series
   useEffect(() => {
@@ -207,6 +316,22 @@ export function TradingViewTerminal({
     s.bbUpper?.applyOptions({ visible: toggles.bb });
     s.bbLower?.applyOptions({ visible: toggles.bb });
     s.volume?.applyOptions({ visible: toggles.vol });
+
+    if (toggles.rsi) {
+      const rafId = window.requestAnimationFrame(() => {
+        const rsiEl = rsiRef.current;
+        if (rsiEl && rsiEl.clientWidth > 0) {
+          rsiChartRef.current?.applyOptions({ width: rsiEl.clientWidth });
+        }
+        const mainRange = mainChartRef.current?.timeScale().getVisibleLogicalRange();
+        if (mainRange) {
+          rsiChartRef.current?.timeScale().setVisibleLogicalRange(mainRange);
+        } else {
+          rsiChartRef.current?.timeScale().fitContent();
+        }
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
   }, [toggles]);
 
   // Reset zoom on explicit user click
