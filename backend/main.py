@@ -2880,6 +2880,12 @@ async def root() -> dict[str, str]:
     return {"status": "online", "engine": "MukiSoft AI Quantitative Stock Engine (DSE & CSE)"}
 
 
+@app.get("/health")
+async def health() -> dict[str, str]:
+    """Lightweight health endpoint for cron-job.org keep-alive (<10ms response)."""
+    return {"status": "ok"}
+
+
 @app.get("/api/symbols")
 async def get_symbols() -> dict[str, Any]:
     return {"sectors": SECTOR_CATALOG}
