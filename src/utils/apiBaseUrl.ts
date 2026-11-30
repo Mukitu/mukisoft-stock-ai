@@ -13,6 +13,7 @@ export const API_TIMEOUT_MS = 35_000;
 const BLOCKED_FRONTEND_HOSTS = new Set([
   'stock.mukisoft.tech',
   'www.stock.mukisoft.tech',
+  'mukisoft-stock-ai-api.onrender.com',
 ]);
 
 export function resolveBackendApiBaseUrl(rawEnvUrl?: string): string {
@@ -75,11 +76,16 @@ export const API_BASE_URL = shouldUseLocalDevProxy()
 export function getApiCandidateUrls(apiPath: string): string[] {
   const normalizedPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
   const direct = `${DIRECT_RENDER_API_BASE_URL}${normalizedPath}`;
+  const defaultDirect = `${DEFAULT_RENDER_API_BASE_URL}${normalizedPath}`;
+  const urls: string[] = [];
   if (!API_BASE_URL) {
-    return [normalizedPath, direct];
+    urls.push(normalizedPath);
+  } else {
+    urls.push(`${API_BASE_URL}${normalizedPath}`);
   }
-  const primary = `${API_BASE_URL}${normalizedPath}`;
-  return primary === direct ? [direct] : [primary, direct];
+  if (!urls.includes(direct)) urls.push(direct);
+  if (!urls.includes(defaultDirect)) urls.push(defaultDirect);
+  return urls;
 }
 
 export const getCandidateApiUrls = getApiCandidateUrls;
