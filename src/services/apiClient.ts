@@ -355,6 +355,26 @@ export async function getEdgeCachedStockAnalysis(
   return normalizeStockAnalysis(raw, exchange);
 }
 
+/**
+ * Last-resort fallback from edge ml_analysis_cache.json used ONLY when the live backend
+ * fails, times out, or returns data_unavailable during trading hours.
+ */
+export async function getEdgeCachedStockAnalysisFallback(
+  symbol: string,
+  exchange: Exchange
+): Promise<StockAnalysis | null> {
+  const cleanSym = symbol.trim().toUpperCase();
+  if (!cleanSym) return null;
+  const cache = _mlCacheData || (await loadMlAnalysisCache());
+  if (!cache || !cache.analyses) return null;
+  const exact = cache.analyses[`${exchange}:${cleanSym}`];
+  const raw = exact || (exchange === 'CSE' ? cache.analyses[`DSE:${cleanSym}`] : undefined);
+  if (!raw || typeof raw !== 'object' || !raw.current_price) {
+    return null;
+  }
+  return normalizeStockAnalysis({ ...raw, is_stale: true }, exchange);
+}
+
 async function loadLockedDailySnapshot(): Promise<{
   generated_at_bst: string;
   picks: TopPick[];
@@ -680,7 +700,8 @@ export async function fetchStockAnalysis(
   try {
     res = await liveFetchPromise;
   } catch (err) {
-    const edgeCached = await edgeCachePromise;
+    const edgeCached =
+      (await edgeCachePromise) || (await getEdgeCachedStockAnalysisFallback(cleanSym, exchange));
     if (edgeCached) {
       return edgeCached;
     }
@@ -695,6 +716,10 @@ export async function fetchStockAnalysis(
 
   if (data && data.data_unavailable === true) {
     syncQuotaFromResponsePayload(data);
+    const fallbackCached = await getEdgeCachedStockAnalysisFallback(cleanSym, exchange);
+    if (fallbackCached) {
+      return fallbackCached;
+    }
     throw new DataUnavailableError(
       (typeof data.message === 'string' && data.message) ||
         (typeof data.detail === 'string' && data.detail) ||
@@ -711,16 +736,18 @@ export async function fetchStockAnalysis(
     );
   }
   if (res.status === 404) {
-    if (edgeCached) {
-      return edgeCached;
+    const fallbackCached = edgeCached || (await getEdgeCachedStockAnalysisFallback(cleanSym, exchange));
+    if (fallbackCached) {
+      return fallbackCached;
     }
     throw new DataUnavailableError(
       (data && typeof data.detail === 'string' && data.detail) || DATA_UNAVAILABLE_BN
     );
   }
   if (res.status >= 500 || !res.ok || !data || !data.current_price) {
-    if (edgeCached) {
-      return edgeCached;
+    const fallbackCached = edgeCached || (await getEdgeCachedStockAnalysisFallback(cleanSym, exchange));
+    if (fallbackCached) {
+      return fallbackCached;
     }
     console.warn(`[MukiSoft API] /api/analyze fallback (${res.status}) for ${cleanSym}:`, data);
     throw new DataUnavailableError(DATA_UNAVAILABLE_BN);
@@ -767,27 +794,97 @@ export async function analyzeManualStock(payload: ManualStockPayload): Promise<S
   return normalizeStockAnalysis(data, payload.exchange);
 }
 
+async function compressImageForOcr(file: File): Promise<File> {
+  if (!file.type.startsWith('image/') || file.size <= 350 * 1024 || typeof document === 'undefined') {
+    return file;
+  }
+  try {
+    const bitmapUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image load failed'));
+        el.src = bitmapUrl;
+      });
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const targetW = Math.max(1, Math.round((img.width || 1) * scale));
+      const targetH = Math.max(1, Math.round((img.height || 1) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return file;
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.85)
+      );
+      if (!blob || blob.size >= file.size) {
+        return file;
+      }
+      const cleanName = file.name.replace(/\.[^.]+$/, '') || 'screenshot';
+      return new File([blob], `${cleanName}.jpg`, { type: 'image/jpeg' });
+    } finally {
+      URL.revokeObjectURL(bitmapUrl);
+    }
+  } catch {
+    return file;
+  }
+}
+
 export async function analyzeDocuments(
   files: File[],
   symbol: string,
   exchange: Exchange
 ): Promise<StockAnalysis> {
+  const preparedFiles = await Promise.all(files.map((f) => compressImageForOcr(f)));
   const formData = new FormData();
-  files.forEach((f) => formData.append('files', f));
+  preparedFiles.forEach((f) => formData.append('files', f));
   formData.append('symbol', symbol.trim().toUpperCase() || 'STOCK');
   formData.append('exchange', exchange);
 
   const quotaHeaders = await getQuotaRequestHeaders();
+  const candidateUrls = getCandidateApiUrls('/api/analyze-document');
+  const controller = new AbortController();
+  const overallTimer = window.setTimeout(() => controller.abort(), API_TIMEOUT_MS);
 
-  let res: Response;
+  let res: Response | null = null;
+  let lastError: unknown = null;
   try {
-    res = await fetchFromApiWithFallback(
-      '/api/analyze-document',
-      { method: 'POST', headers: quotaHeaders, body: formData },
-      API_TIMEOUT_MS
+    for (const url of candidateUrls) {
+      if (controller.signal.aborted) break;
+      try {
+        const attempt = await fetch(url, {
+          method: 'POST',
+          headers: quotaHeaders,
+          body: formData,
+          signal: controller.signal,
+        });
+        const contentType = (attempt.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.includes('text/html') && attempt.status !== 502 && attempt.status !== 503 && attempt.status !== 504) {
+          res = attempt;
+          break;
+        }
+        res = attempt;
+      } catch (err) {
+        lastError = err;
+        if (controller.signal.aborted) break;
+      }
+    }
+  } finally {
+    window.clearTimeout(overallTimer);
+  }
+
+  if (!res) {
+    const isAbort =
+      controller.signal.aborted ||
+      (lastError instanceof DOMException && lastError.name === 'AbortError');
+    throw new Error(
+      isAbort
+        ? 'OCR বিশ্লেষণে সময় বেশি লাগছে (৩৫ সেকেন্ড সীমা অতিক্রম)। অনুগ্রহ করে পরিষ্কার ও ছোট স্ক্রিনশট দিন অথবা নিচের ম্যানুয়াল দর ব্যবহার করুন।'
+        : 'OCR সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন বা নিচের ম্যানুয়াল দর দিন।'
     );
-  } catch {
-    throw new Error(LIVE_FEED_WAITING_BN);
   }
 
   const data = await res.json().catch(() => ({}));
@@ -796,7 +893,8 @@ export async function analyzeDocuments(
   }
   if (!res.ok) {
     throw new Error(
-      data.detail || 'ডকুমেন্ট বিশ্লেষণ করা সম্ভব হয়নি। পরিষ্কার স্ক্রিনশট বা ম্যানুয়াল ইনপুট চেষ্টা করুন।'
+      (typeof data.detail === 'string' && data.detail) ||
+        'ডকুমেন্ট বিশ্লেষণ করা সম্ভব হয়নি। পরিষ্কার স্ক্রিনশট বা ম্যানুয়াল ইনপুট চেষ্টা করুন।'
     );
   }
 

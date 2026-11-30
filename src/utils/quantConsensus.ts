@@ -218,6 +218,7 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
       ai_analysis_bn: raw.ai_analysis_bn || '',
       chart_history: history,
       data_source: raw.data_source || 'MukiSoft Live Quantitative Engine',
+      is_stale: Boolean(raw.is_stale),
       volume: raw.volume,
       vol_ratio: raw.vol_ratio,
     };
@@ -383,6 +384,7 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
     ai_analysis_bn: raw.ai_analysis_bn || '',
     chart_history: history,
     data_source: raw.data_source || 'MukiSoft Live Quantitative Engine',
+    is_stale: Boolean(raw.is_stale),
     volume: raw.volume,
     vol_ratio: raw.vol_ratio,
   };

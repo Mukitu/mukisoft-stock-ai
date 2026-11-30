@@ -70,6 +70,7 @@ export interface StockAnalysis {
   ai_analysis_bn: string;
   chart_history: OhlcvPoint[];
   data_source: string;
+  is_stale?: boolean;
   volume?: number;
   vol_ratio?: number;
 }

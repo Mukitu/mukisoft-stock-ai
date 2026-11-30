@@ -49,7 +49,7 @@ export function TradingViewTerminal({
     if (!mainEl || !rsiEl) return;
 
     const mainChart = createChart(mainEl, {
-      width: mainEl.clientWidth,
+      width: Math.max(300, mainEl.clientWidth || 600),
       height: 420,
       layout: {
         background: { type: ColorType.Solid, color: '#FFFFFF' },
@@ -96,7 +96,7 @@ export function TradingViewTerminal({
     });
 
     const rsiChart = createChart(rsiEl, {
-      width: rsiEl.clientWidth,
+      width: Math.max(300, rsiEl.clientWidth || 600),
       height: 150,
       layout: {
         background: { type: ColorType.Solid, color: '#FFFFFF' },
@@ -156,9 +156,20 @@ export function TradingViewTerminal({
     // Deduplicate and sort strictly ascending by date for lightweight-charts
     const byDate = new Map<string, OhlcvPoint>();
     for (const pt of ohlcv) {
-      byDate.set(pt.date, pt);
+      if (
+        pt &&
+        pt.date &&
+        Number.isFinite(pt.open) &&
+        Number.isFinite(pt.high) &&
+        Number.isFinite(pt.low) &&
+        Number.isFinite(pt.close) &&
+        pt.close > 0
+      ) {
+        byDate.set(pt.date, pt);
+      }
     }
     const sorted = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+    if (sorted.length === 0) return;
 
     const candleData = sorted.map((d) => ({
       time: d.date as Time,

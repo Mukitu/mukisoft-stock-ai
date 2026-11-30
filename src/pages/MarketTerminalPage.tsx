@@ -48,6 +48,20 @@ export function MarketTerminalPage() {
     markSubscribed,
   } = useFreeQuota();
 
+  // Sync URL query params when navigating to /market?symbol=...&exchange=...
+  useEffect(() => {
+    const qSym = (searchParams.get('symbol') || '').trim().toUpperCase();
+    const qExch: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
+    if (qSym && (qSym !== symbol || qExch !== exchange)) {
+      setSymbol(qSym);
+      setExchange(qExch);
+      setQuotaBlocked(false);
+      setAuthorizedKey('');
+      const found = findSectorBySymbol(qSym);
+      if (SECTOR_NAMES.includes(found)) setSector(found);
+    }
+  }, [searchParams, symbol, exchange]);
+
   // For active subscribers opening /market directly (e.g., from Dashboard or Navbar),
   // automatically load the default sector stock instead of leaving an empty placeholder.
   useEffect(() => {
@@ -315,6 +329,11 @@ export function MarketTerminalPage() {
             <strong className="text-slate-900">
               {symbol ? `${symbol} (${exchange}) — Technical Candlestick Terminal` : 'DSE / CSE Technical Candlestick Terminal'}
             </strong>
+            {analysis?.is_stale && (
+              <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                সর্বশেষ ক্লোজিং ক্যাশ
+              </span>
+            )}
             <span className="text-amber-600 font-semibold">SMA(20)</span>
             <span className="text-sky-600 font-semibold">EMA(20)</span>
             <span className="text-purple-600 font-semibold">BB(20,2)</span>
