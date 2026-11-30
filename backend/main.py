@@ -3191,6 +3191,43 @@ def _extract_quote_from_pdf_text(text: str, symbol_hint: str) -> dict[str, Any] 
     }
 
 
+def _parse_llm_quote_payload(raw_content: str, fallback_text: str, symbol_hint: str) -> dict[str, Any] | None:
+    """Parses LLM JSON output even if wrapped in prose/fences or containing commas in numbers."""
+    if raw_content:
+        json_start = raw_content.find("{")
+        json_end = raw_content.rfind("}")
+        if json_start != -1 and json_end != -1:
+            candidate = raw_content[json_start : json_end + 1]
+            # Strip thousands commas inside unquoted numbers like `"volume": 12,500`
+            sanitized = re.sub(r"(:\s*\d+),(\d{3})(?!\d)", r"\1\2", candidate)
+            for attempt in (candidate, sanitized):
+                try:
+                    parsed = json.loads(attempt)
+                    if isinstance(parsed, dict):
+                        return parsed
+                except Exception:
+                    pass
+            # Regex key fallback inside JSON-like text
+            parsed_rx: dict[str, Any] = {}
+            sym_m = re.search(r'"symbol"\s*:\s*"([^"]+)"', candidate, re.IGNORECASE)
+            if sym_m:
+                parsed_rx["symbol"] = sym_m.group(1).strip().upper()
+            for k in ("ltp", "close", "open", "high", "low", "yesterday_close", "prev_close", "volume"):
+                km = re.search(rf'"{k}"\s*:\s*"?([0-9,]+\.?[0-9]*)"?', candidate, re.IGNORECASE)
+                if km:
+                    parsed_rx[k] = _parse_float(km.group(1))
+            if parsed_rx:
+                return parsed_rx
+
+        parsed_text = _extract_quote_from_pdf_text(raw_content, symbol_hint)
+        if parsed_text is not None:
+            return parsed_text
+
+    if fallback_text:
+        return _extract_quote_from_pdf_text(fallback_text, symbol_hint)
+    return None
+
+
 @app.post("/api/analyze-document")
 @app.post("/api/analyze-ocr")
 async def analyze_document(
@@ -3255,21 +3292,22 @@ async def analyze_document(
             last_status = 0
             raw_content = ""
             for v_model in vision_models:
+                payload_json: dict[str, Any] = {
+                    "model": v_model,
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [{"type": "text", "text": f"{system_msg}\n\n{user_text}"}, *image_contents],
+                        },
+                    ],
+                    "temperature": 0.1,
+                    "max_completion_tokens": 280,
+                }
                 resp = await asyncio.wait_for(
                     _http_client.post(
                         "https://api.groq.com/openai/v1/chat/completions",
                         headers={"Authorization": f"Bearer {AI_API_KEY}", "Content-Type": "application/json"},
-                        json={
-                            "model": v_model,
-                            "messages": [
-                                {
-                                    "role": "user",
-                                    "content": [{"type": "text", "text": f"{system_msg}\n\n{user_text}"}, *image_contents],
-                                },
-                            ],
-                            "temperature": 0.1,
-                            "max_tokens": 280,
-                        },
+                        json=payload_json,
                         timeout=vision_timeout,
                     ),
                     timeout=22.0,
@@ -3296,35 +3334,29 @@ async def analyze_document(
                     )
                 raise ValueError(f"Vision model returned no content (status={last_status}).")
         else:
+            # Fast deterministic extraction first for structured DSE/CSE PDFs (<2ms), LLM only if needed
+            extracted = _extract_quote_from_pdf_text(combined_pdf_text, clean_symbol)
             raw_content = ""
-            if AI_API_KEY and _http_client is not None:
-                try:
-                    raw_content = await asyncio.wait_for(
-                        call_groq_chat(
-                            [{"role": "system", "content": system_msg}, {"role": "user", "content": user_text}],
-                            max_tokens=280,
-                            temperature=0.1,
-                        ),
-                        timeout=10.0,
-                    )
-                except Exception as llm_exc:
-                    logger.info("PDF LLM extraction fallback to deterministic parser for %s: %s", clean_symbol, llm_exc)
-
-            if not raw_content:
-                extracted = _extract_quote_from_pdf_text(combined_pdf_text, clean_symbol)
-                if extracted is None:
+            if extracted is None:
+                if AI_API_KEY and _http_client is not None:
+                    try:
+                        raw_content = await asyncio.wait_for(
+                            call_groq_chat(
+                                [{"role": "system", "content": system_msg}, {"role": "user", "content": user_text}],
+                                max_tokens=280,
+                                temperature=0.1,
+                            ),
+                            timeout=10.0,
+                        )
+                    except Exception as llm_exc:
+                        logger.info("PDF LLM extraction failed for %s: %s", clean_symbol, llm_exc)
+                if not raw_content:
                     raise ValueError("No structured quote found in PDF text.")
 
         if extracted is None:
-            json_start = raw_content.find("{")
-            json_end = raw_content.rfind("}")
-            if json_start == -1 or json_end == -1:
-                if combined_pdf_text:
-                    extracted = _extract_quote_from_pdf_text(combined_pdf_text, clean_symbol)
-                if extracted is None:
-                    raise ValueError("No structured quote found.")
-            else:
-                extracted = json.loads(raw_content[json_start : json_end + 1])
+            extracted = _parse_llm_quote_payload(raw_content, combined_pdf_text, clean_symbol)
+            if extracted is None:
+                raise ValueError("No structured quote found.")
 
         detected_sym = str(extracted.get("symbol") or "").strip().upper()
         final_symbol = (
