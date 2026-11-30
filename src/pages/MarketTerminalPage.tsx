@@ -31,6 +31,7 @@ export function MarketTerminalPage() {
     return SECTOR_NAMES.includes(found) ? found : SECTOR_NAMES[0];
   });
   const [symbol, setSymbol] = useState<string>(initialSymbol);
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [timeframe, setTimeframe] = useState<TerminalTimeframe>('1D');
   const [resetCounter, setResetCounter] = useState(0);
 
@@ -86,10 +87,22 @@ export function MarketTerminalPage() {
     [analysis, timeframe, symbol]
   );
 
+  const sectorSymbols = useMemo(() => {
+    const list = DSE_CSE_SECTORS[sector] || [];
+    if (symbol && !list.includes(symbol)) {
+      return [symbol, ...list];
+    }
+    return list;
+  }, [sector, symbol]);
+
   const updateSelection = (nextSym: string, nextExch: Exchange) => {
     const clean = nextSym.trim().toUpperCase();
     setSymbol(clean);
     setExchange(nextExch);
+    const found = findSectorBySymbol(clean);
+    if (SECTOR_NAMES.includes(found)) {
+      setSector(found);
+    }
     setSearchParams(clean ? { symbol: clean, exchange: nextExch } : { exchange: nextExch });
   };
 
@@ -107,32 +120,13 @@ export function MarketTerminalPage() {
 
   return (
     <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 space-y-5">
-      {/* Toolbar: Exchange, Sector, Pair, Timeframe & Indicators */}
+      {/* Toolbar: Sector, Company Dropdown, Search Bar, Exchange, Timeframe & Indicators */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-          <div className="lg:col-span-2">
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">এক্সচেঞ্জ</label>
-            <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
-              {(['DSE', 'CSE'] as Exchange[]).map((ex) => (
-                <button
-                  key={ex}
-                  type="button"
-                  onClick={() => updateSelection(symbol, ex)}
-                  className={`flex-1 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                    exchange === ex
-                      ? 'bg-blue-700 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {ex}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="lg:col-span-4">
+        {/* Row 1: Sector & Company Dropdowns */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
             <label htmlFor="tv-sector" className="block text-[11px] font-semibold text-slate-500 mb-1">
-              ১. সেক্টর বাছাই করুন
+              ১. সেক্টর বাছাই করুন ({toBanglaDigits(SECTOR_NAMES.length)} সেক্টর)
             </label>
             <select
               id="tv-sector"
@@ -153,29 +147,68 @@ export function MarketTerminalPage() {
             </select>
           </div>
 
-          <div className="lg:col-span-4">
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              ২. কোম্পানি সিলেক্ট করুন
+          <div>
+            <label htmlFor="tv-symbol" className="block text-[11px] font-semibold text-slate-500 mb-1">
+              ২. কোম্পানি সিলেক্ট করুন (Trading Code)
             </label>
-            <StockSearchAutocomplete
+            <select
+              id="tv-symbol"
               value={symbol}
+              onChange={(e) => {
+                const nextSym = e.target.value;
+                if (nextSym) updateSelection(nextSym, exchange);
+              }}
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-700"
+            >
+              <option value="">-- কোম্পানি নির্বাচন করুন --</option>
+              {sectorSymbols.map((sym) => (
+                <option key={sym} value={sym}>
+                  {sym} / BDT ({exchange})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Row 2: Exchange Toggle + Separate Empty Autocomplete Search Box + Action Button */}
+        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+          <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
+            {(['DSE', 'CSE'] as Exchange[]).map((ex) => (
+              <button
+                key={ex}
+                type="button"
+                onClick={() => updateSelection(symbol, ex)}
+                className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  exchange === ex
+                    ? 'bg-blue-700 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {ex}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1">
+            <StockSearchAutocomplete
+              value={searchQuery}
               onChange={(v) => {
-                setSymbol(v);
-                const found = findSectorBySymbol(v);
-                if (SECTOR_NAMES.includes(found)) setSector(found);
-                updateSelection(v, exchange);
+                setSearchQuery(v);
+                const clean = v.trim().toUpperCase();
+                if (clean && findSectorBySymbol(clean)) {
+                  updateSelection(clean, exchange);
+                  setSearchQuery('');
+                }
               }}
             />
           </div>
 
-          <div className="lg:col-span-2">
-            <Link
-              to={`/analyzer?symbol=${encodeURIComponent(symbol)}&exchange=${exchange}`}
-              className="block w-full text-center bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold py-3 px-4 rounded-xl transition-colors whitespace-nowrap"
-            >
-              পূর্ণ AI রিপোর্ট
-            </Link>
-          </div>
+          <Link
+            to={`/analyzer?symbol=${encodeURIComponent(symbol)}&exchange=${exchange}`}
+            className="shrink-0 text-center bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold py-3 px-5 rounded-xl transition-colors whitespace-nowrap"
+          >
+            পূর্ণ AI রিপোর্ট
+          </Link>
         </div>
 
         {/* Timeframe & Indicator Toggle Bar */}
@@ -249,7 +282,7 @@ export function MarketTerminalPage() {
       {/* Live Metrics Strip */}
       <section className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <div className="bg-white border border-slate-200 p-4 rounded-xl">
-          <div className="text-[11px] text-slate-500">নির্বাচিত পেয়ার</div>
+          <div className="text-[11px] text-slate-500">নির্বাচিত পেয়ার</div>
           <div className="text-base font-bold text-blue-700 mt-0.5 truncate">
             {symbol ? `${symbol} / BDT (${exchange})` : 'কোম্পানি বাছাই করুন'}
           </div>
@@ -311,7 +344,7 @@ export function MarketTerminalPage() {
             {toggles.ema && <span className="text-sky-600 font-semibold">EMA(20)</span>}
             {toggles.bb && <span className="text-purple-600 font-semibold">BB(20,2)</span>}
           </div>
-          <span>মাউস হুইল দিয়ে জুম ও ড্র্যাগ করে স্ক্রল করুন</span>
+          <span>মাউস হুইল দিয়ে জুম ও ড্র্যাগ করে স্ক্রল করুন</span>
         </div>
 
         {!symbol ? (
