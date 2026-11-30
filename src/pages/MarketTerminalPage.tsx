@@ -97,13 +97,21 @@ export function MarketTerminalPage() {
 
   const updateSelection = (nextSym: string, nextExch: Exchange) => {
     const clean = nextSym.trim().toUpperCase();
+    if (!clean) return;
     setSymbol(clean);
     setExchange(nextExch);
     const found = findSectorBySymbol(clean);
     if (SECTOR_NAMES.includes(found)) {
       setSector(found);
     }
-    setSearchParams(clean ? { symbol: clean, exchange: nextExch } : { exchange: nextExch });
+    setSearchParams({ symbol: clean, exchange: nextExch });
+  };
+
+  const commitSearchSymbol = (raw: string) => {
+    const clean = raw.trim().toUpperCase();
+    if (!clean) return;
+    updateSelection(clean, exchange);
+    setSearchQuery('');
   };
 
   const toggleKey = (key: keyof TerminalIndicatorToggles) => {
@@ -170,8 +178,14 @@ export function MarketTerminalPage() {
           </div>
         </div>
 
-        {/* Row 2: Exchange Toggle + Separate Empty Autocomplete Search Box + Action Button */}
-        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+        {/* Row 2: Exchange Toggle + Separate Autocomplete Search Box + Action Button */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            commitSearchSymbol(searchQuery);
+          }}
+          className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center"
+        >
           <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
             {(['DSE', 'CSE'] as Exchange[]).map((ex) => (
               <button
@@ -189,19 +203,34 @@ export function MarketTerminalPage() {
             ))}
           </div>
 
-          <div className="flex-1">
+          <div
+            className="flex-1"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitSearchSymbol(searchQuery);
+              }
+            }}
+          >
             <StockSearchAutocomplete
               value={searchQuery}
               onChange={(v) => {
-                setSearchQuery(v);
-                const clean = v.trim().toUpperCase();
-                if (clean && findSectorBySymbol(clean)) {
-                  updateSelection(clean, exchange);
-                  setSearchQuery('');
-                }
+                const upper = v.toUpperCase();
+                setSearchQuery(upper);
+              }}
+              onSelect={(selectedSym) => {
+                commitSearchSymbol(selectedSym);
               }}
             />
           </div>
+
+          <button
+            type="submit"
+            disabled={!searchQuery.trim()}
+            className="shrink-0 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold py-3 px-4 rounded-xl transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+          >
+            চার্ট দেখুন
+          </button>
 
           <Link
             to={`/analyzer?symbol=${encodeURIComponent(symbol)}&exchange=${exchange}`}
@@ -209,7 +238,7 @@ export function MarketTerminalPage() {
           >
             পূর্ণ AI রিপোর্ট
           </Link>
-        </div>
+        </form>
 
         {/* Timeframe & Indicator Toggle Bar */}
         <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
