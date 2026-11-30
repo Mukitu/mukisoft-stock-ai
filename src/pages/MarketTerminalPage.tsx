@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Loader2, RefreshCw, RotateCcw } from 'lucide-react';
 import type { Exchange, TerminalTimeframe } from '../types/market';
@@ -32,6 +32,7 @@ export function MarketTerminalPage() {
   });
   const [symbol, setSymbol] = useState<string>(initialSymbol);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const latestSearchRef = useRef<string>('');
   const [timeframe, setTimeframe] = useState<TerminalTimeframe>('1D');
   const [resetCounter, setResetCounter] = useState(0);
 
@@ -111,6 +112,7 @@ export function MarketTerminalPage() {
     const clean = raw.trim().toUpperCase();
     if (!clean) return;
     updateSelection(clean, exchange);
+    latestSearchRef.current = '';
     setSearchQuery('');
   };
 
@@ -182,7 +184,7 @@ export function MarketTerminalPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            commitSearchSymbol(searchQuery);
+            commitSearchSymbol(latestSearchRef.current || searchQuery);
           }}
           className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center"
         >
@@ -203,23 +205,13 @@ export function MarketTerminalPage() {
             ))}
           </div>
 
-          <div
-            className="flex-1"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                commitSearchSymbol(searchQuery);
-              }
-            }}
-          >
+          <div className="flex-1">
             <StockSearchAutocomplete
               value={searchQuery}
               onChange={(v) => {
                 const upper = v.toUpperCase();
+                latestSearchRef.current = upper;
                 setSearchQuery(upper);
-              }}
-              onSelect={(selectedSym) => {
-                commitSearchSymbol(selectedSym);
               }}
             />
           </div>
