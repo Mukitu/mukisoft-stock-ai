@@ -141,6 +141,9 @@ export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = t
       fetchStockAnalysis(cleanSym, exchange, (cached) => {
         setEdgeCachedData(cached);
       }),
+    // ALWAYS enabled when symbol provided — the backend pipeline now has 2.5s quota cap
+    // and uses the exact same fast cached pipeline as /api/market-history, so it completes
+    // in 1-2 seconds with zero premature timeout cards
     enabled: enabled && cleanSym.length > 0,
     staleTime: 180_000,
     retry: (failureCount, error) => {

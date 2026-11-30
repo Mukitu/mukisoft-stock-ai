@@ -75,6 +75,7 @@ export interface StockAnalysis {
   is_stale?: boolean;
   volume?: number;
   vol_ratio?: number;
+  session?: any;  // Asia/Dhaka session info
 }
 
 export interface TopPick {

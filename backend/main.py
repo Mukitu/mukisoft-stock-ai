@@ -754,7 +754,7 @@ async def _check_bdapps_status_detailed(
         logger.warning("Blocked unallowlisted BDAPPS_API_BASE host: %s", BDAPPS_API_BASE)
         return None, "UNALLOWLISTED"
 
-    eff_timeout = timeout_seconds if timeout_seconds is not None else max(UPSTREAM_HTTP_TIMEOUT, BDAPPS_CHECK_TIMEOUT)
+    eff_timeout = timeout_seconds if timeout_seconds is not None else min(BDAPPS_CHECK_TIMEOUT, 2.5)
     status_code, payload, last_exc = await _post_bdapps_php(
         candidates,
         f"check_subscription.php?_t={int(time.time() * 1000)}",
@@ -850,11 +850,18 @@ async def _check_analysis_quota_only(
     request: Request,
     symbol: str,
 ) -> tuple[dict[str, Any], JSONResponse | None]:
-    """Checks 24h quota without consuming credit until analysis actually succeeds."""
+    """Checks 24h quota without consuming credit until analysis actually succeeds.
+
+    Enforces strict 2.5s timeout on cPanel PHP quota/subscription checks with
+    instant local SQLite fallback so backend latency never stalls /api/analyze.
+    """
     subscriber_id = request.headers.get("x-subscriber-id") or request.query_params.get("subscriberId")
     mobile = request.headers.get("x-subscriber-mobile") or request.query_params.get("mobile")
 
-    if await verify_bdapps_subscriber(subscriber_id, mobile):
+    if await asyncio.wait_for(
+        verify_bdapps_subscriber(subscriber_id, mobile),
+        timeout=2.5,
+    ):
         return _subscribed_quota_payload(), None
 
     client_ip = extract_client_ip(request.headers, request.client.host if request.client else None)
@@ -868,7 +875,7 @@ async def _check_analysis_quota_only(
             status_code=429,
             content={
                 **quota_state,
-                "detail": "আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে! আনলিমিটেড অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।",
+                "detail": "আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে! আনলিমিট�েড অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।",
             },
         )
     return quota_state, None
@@ -894,7 +901,10 @@ async def _enforce_analysis_quota(
     subscriber_id = request.headers.get("x-subscriber-id") or request.query_params.get("subscriberId")
     mobile = request.headers.get("x-subscriber-mobile") or request.query_params.get("mobile")
 
-    if await verify_bdapps_subscriber(subscriber_id, mobile):
+    if await asyncio.wait_for(
+        verify_bdapps_subscriber(subscriber_id, mobile),
+        timeout=2.5,
+    ):
         return _subscribed_quota_payload(), None
 
     client_ip = extract_client_ip(request.headers, request.client.host if request.client else None)

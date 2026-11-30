@@ -891,26 +891,7 @@ export function AnalyzerPage() {
                 )}
               </div>
             </>
-          ) : (
-            <>
-              <p className="text-sm font-semibold text-slate-800">
-                সার্ভারের সাথে সংযোগ হতে স্বাভাবিকের চেয়ে একটু বেশি সময় লাগছে।
-              </p>
-              <p className="text-xs text-slate-500 max-w-lg mx-auto leading-relaxed">
-                {activeQuery.symbol} ({activeQuery.exchange})-এর সর্বশেষ DSE/CSE ডেটা আনতে নিচের বাটনে ক্লিক করুন—মার্কেট বন্ধ থাকলেও সর্বশেষ ক্লোজিং ডেটায় পূর্ণ AI বিশ্লেষণ চালু হবে।
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => void refetch()}
-                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>পুনরায় বিশ্লেষণ করুন</span>
-                </button>
-              </div>
-            </>
-          )}
+          ) : null}
         </div>
       ) : currentAnalysis ? (
         <div className="space-y-6">

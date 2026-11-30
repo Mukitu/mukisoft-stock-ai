@@ -32,7 +32,7 @@ import {
 
 export { API_BASE_URL, API_TIMEOUT_MS, DIRECT_RENDER_API_BASE_URL };
 
-export const ANALYZE_TIMEOUT_MS = 15_000;
+export const ANALYZE_TIMEOUT_MS = 30_000;
 
 export const LIVE_FEED_WAITING_BN =
   'লাইভ ও সর্বশেষ ক্লোজিং মার্কেট ডেটা সংগ্রহ করে ১৭-ফিচার XGBoost বিশ্লেষণ চলছে...';
@@ -695,7 +695,7 @@ export async function fetchStockAnalysis(
     onEdgeCache(syncCached);
   }
 
-  // Simultaneously check /assets/ml_analysis_cache.json (0ms edge render) while Render responds in background (35s timeout)
+  // STEP 2: Check /assets/ml_analysis_cache.json (0ms edge render) while /api/analyze responds in background
   const edgeCachePromise = syncCached
     ? Promise.resolve(syncCached)
     : getEdgeCachedStockAnalysis(cleanSym, exchange).then((cached) => {
@@ -721,6 +721,9 @@ export async function fetchStockAnalysis(
     const edgeCached =
       (await edgeCachePromise) || (await getEdgeCachedStockAnalysisFallback(cleanSym, exchange));
     if (edgeCached) {
+      if (onEdgeCache) {
+        onEdgeCache(edgeCached);
+      }
       return edgeCached;
     }
     console.warn(`[MukiSoft API] /api/analyze network/timeout for ${cleanSym} (${exchange}):`, err);
@@ -738,6 +741,9 @@ export async function fetchStockAnalysis(
     syncQuotaFromResponsePayload(data);
     const fallbackCached = await getEdgeCachedStockAnalysisFallback(cleanSym, exchange);
     if (fallbackCached) {
+      if (onEdgeCache) {
+        onEdgeCache(fallbackCached);
+      }
       return fallbackCached;
     }
     throw new DataUnavailableError(
@@ -758,6 +764,9 @@ export async function fetchStockAnalysis(
   if (res.status === 404) {
     const fallbackCached = edgeCached || (await getEdgeCachedStockAnalysisFallback(cleanSym, exchange));
     if (fallbackCached) {
+      if (onEdgeCache) {
+        onEdgeCache(fallbackCached);
+      }
       return fallbackCached;
     }
     throw new DataUnavailableError(
@@ -767,6 +776,9 @@ export async function fetchStockAnalysis(
   if (res.status >= 500 || !res.ok || !data || !data.current_price) {
     const fallbackCached = edgeCached || (await getEdgeCachedStockAnalysisFallback(cleanSym, exchange));
     if (fallbackCached) {
+      if (onEdgeCache) {
+        onEdgeCache(fallbackCached);
+      }
       return fallbackCached;
     }
     console.warn(`[MukiSoft API] /api/analyze fallback (${res.status}) for ${cleanSym}:`, data);
