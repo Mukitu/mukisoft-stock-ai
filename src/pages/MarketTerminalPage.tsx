@@ -8,6 +8,7 @@ import {
   TradingViewTerminal,
   type TerminalIndicatorToggles,
 } from '../components/charts/TradingViewTerminal';
+import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
 import { buildStructuredBanglaReport, toBanglaDigits } from '../utils/quantConsensus';
 import { buildTimeframeOhlcv } from '../utils/chartTimeframes';
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
@@ -153,24 +154,18 @@ export function MarketTerminalPage() {
           </div>
 
           <div className="lg:col-span-4">
-            <label htmlFor="tv-pair" className="block text-[11px] font-semibold text-slate-500 mb-1">
-              ২. কোম্পানি পেয়ার সিলেক্ট করুন
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+              ২. কোম্পানি সিলেক্ট করুন
             </label>
-            <select
-              id="tv-pair"
+            <StockSearchAutocomplete
               value={symbol}
-              onChange={(e) => {
-                if (e.target.value) updateSelection(e.target.value, exchange);
+              onChange={(v) => {
+                setSymbol(v);
+                const found = findSectorBySymbol(v);
+                if (SECTOR_NAMES.includes(found)) setSector(found);
+                updateSelection(v, exchange);
               }}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-700"
-            >
-              <option value="">-- কোম্পানি নির্বাচন করুন --</option>
-              {(DSE_CSE_SECTORS[sector] || []).map((sym) => (
-                <option key={sym} value={sym}>
-                  {sym} / BDT ({exchange})
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           <div className="lg:col-span-2">

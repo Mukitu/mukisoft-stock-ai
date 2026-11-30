@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useState, type ClipboardEvent, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import {
-  Check,
-  ExternalLink,
-  FileUp,
-  Lock,
-  RefreshCw,
-  Trash2,
-  TrendingUp,
-} from 'lucide-react';
+import { Check, ExternalLink, FileUp, Lock, RefreshCw, Trash2, TrendingUp } from 'lucide-react';
 import type { Exchange, ManualStockPayload, StockAnalysis } from '../types/market';
 import { DSE_CSE_SECTORS, findSectorBySymbol } from '../data/symbolCatalog';
 import {
@@ -21,6 +13,7 @@ import { PriceMovementChart } from '../components/charts/PriceMovementChart';
 import { BanglaReportCard } from '../components/common/BanglaReportCard';
 import { FreeQuotaBanner } from '../components/common/FreeQuotaBanner';
 import { FreeQuotaPaywallModal } from '../components/bdapps/FreeQuotaPaywallModal';
+import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
 import {
   DATA_UNAVAILABLE_BN,
   DataUnavailableError,
@@ -533,22 +526,9 @@ export function AnalyzerPage() {
             ))}
           </div>
 
-          <input
-            type="text"
+          <StockSearchAutocomplete
             value={symbolInput}
-            onChange={(e) => {
-              const nextVal = e.target.value.toUpperCase();
-              setSymbolInput(nextVal);
-              const clean = nextVal.trim();
-              if (clean) {
-                const matched = findSectorBySymbol(clean);
-                if (SECTOR_NAMES.includes(matched)) {
-                  setSelectedSector(matched);
-                }
-              }
-            }}
-            placeholder="কোম্পানির কোড লিখুন (যেমন: SQURPHARMA, BRACBANK)"
-            className="flex-1 bg-slate-50 border border-slate-300 focus:border-blue-700 focus:bg-white rounded-xl px-4 py-2.5 text-slate-900 uppercase font-bold text-sm outline-none"
+            onChange={setSymbolInput}
           />
 
           <button
