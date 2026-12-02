@@ -1005,7 +1005,7 @@ def build_deterministic_bangla_advice(result: dict[str, Any]) -> str:
         f"বর্তমানে {symbol} ({exchange}) শেয়ারটির সর্বশেষ বাজার দর ৳{price:.2f} ({change_pct:+.2f}%) এবং ২০টি টেকনিক্যাল সূচকের মধ্যে "
         f"{bull_votes}টি ইতিবাচক ও {bear_votes}টি সতর্কতামূলক সংকেত দিচ্ছে (XGBoost কনফিডেন্স {confidence:.1f}%)। "
         f"RSI(14) মান {rsi:.1f}, ভলিউম রেশিও {vol_ratio:.2f}x; {trend_note} এবং {momentum_note}। "
-        f"গাণিতিক রেফারেন্স রেজিস্ট্যান্স ৳{target:.2f} এবং সাপোর্ট / ঝুঁকি রেফারেন্স ৳{stop_loss:.2f} কেবল তথ্য ও গবেষণামূলক পর্যবেক্ষণের জন্য প্রদর্শিত হয়েছে।"
+        f"গাণিতিক রেফারেন্স রেজিস্ট্যান্স ৳{target:.2f} এবং সাপোর্ট / ঝুঁকি রেফারেন্স ৳{stop_loss:.2f}।"
     )
 
 

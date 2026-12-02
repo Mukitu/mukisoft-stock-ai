@@ -994,7 +994,7 @@ export function AnalyzerPage() {
                 <div className="text-[11px] font-semibold text-slate-700 mt-1.5 leading-snug">
                   {currentAnalysis.action_type === 'BUY'
                     ? formatStrongBuyConsensusLine(currentAnalysis.bull_votes)
-                    : `২০টি সূচকের মধ্যে ${toBanglaDigits(currentAnalysis.bull_votes)}টি ইতিবাচক সংকেত • শুধুমাত্র তথ্য ও বিশ্লেষণের জন্য`}
+                    : `২০টি সূচকের মধ্যে ${toBanglaDigits(currentAnalysis.bull_votes)}টি ইতিবাচক সংকেত`}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1 font-mono-num">
                   কনফিডেন্স: <strong className="text-slate-900">{currentAnalysis.confidence.toFixed(1)}%</strong>

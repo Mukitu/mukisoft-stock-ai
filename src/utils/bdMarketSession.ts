@@ -162,7 +162,7 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
       cardTiming: 'পূর্ববর্তী ২:৩৫ PM BST ক্লোজিং ডেটা লকড',
       badge: 'প্রি-মার্কেট প্রস্তুতি · আজ সকাল ১০:০০টায় লেনদেন শুরু',
       headline: 'প্রি-মার্কেট AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
-      subtext: 'সর্বশেষ ২:৩৫ PM BST ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক গবেষণামূলক টেকনিক্যাল তালিকা',
+      subtext: 'সর্বশেষ ২:৩৫ PM BST ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক টেকনিক্যাল তালিকা',
       bd_time: bdTime,
     };
   }
@@ -173,7 +173,7 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
     cardTiming: 'সর্বশেষ ২:৩৫ PM BST ক্লোজিং বিশ্লেষণ লকড',
     badge: 'মার্কেট বন্ধ - সর্বশেষ ২:৩৫ PM ক্লোজিং ডেটা লকড · পরবর্তী সেশন সকাল ১০:০০টা BST',
     headline: 'ডেইলি AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
-    subtext: 'আজকের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক গবেষণামূলক টেকনিক্যাল তালিকা',
+    subtext: 'আজকের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক টেকনিক্যাল তালিকা',
     bd_time: bdTime,
   };
 }

@@ -118,7 +118,7 @@ def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
             "mode": "WEEKEND",
             "badge": "সাপ্তাহিক মার্কেট বন্ধ • বৃহস্পতিবার ২:৩৫ PM ক্লোজিং ডেটা লকড (রবিবার ১০:০০ AM BST)",
             "headline": "সাপ্তাহিক AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ",
-            "subtext": "বৃহস্পতিবারের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত গবেষণামূলক তালিকা",
+            "subtext": "বৃহস্পতিবারের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত টেকনিক্যাল তালিকা",
             "bd_time": bd_now.strftime("%d %b %Y, %I:%M %p BST"),
         }
 
@@ -129,7 +129,7 @@ def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
         "mode": "DAILY_LOCK",
         "badge": "মার্কেট বন্ধ - সর্বশেষ ২:৩৫ PM ক্লোজিং ডেটা লকড • পরবর্তী সেশন সকাল ১০:০০টা BST",
         "headline": "আগামী কার্যদিবসের Strong Bullish Setup পর্যবেক্ষণ তালিকা",
-        "subtext": "সর্বশেষ ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত গবেষণামূলক তালিকা",
+        "subtext": "সর্বশেষ ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত টেকনিক্যাল তালিকা",
         "bd_time": bd_now.strftime("%d %b %Y, %I:%M %p BST"),
     }
 
@@ -229,7 +229,7 @@ def evaluate_20_indicator_consensus(
     """
     Unified 20-indicator quantitative consensus engine synchronized with XGBoost ML.
     Requires ML Strong Buy (signal_code == 2) AND >= 15/20 bullish indicators AND non-sideways
-    to emit 'AI টেকনিক্যাল সিগন্যাল: Strong Bullish Setup (গবেষণামূলক পর্যবেক্ষণ)'.
+    to emit 'AI টেকনিক্যাল সিগন্যাল: Strong Bullish Setup'.
     """
     closes = df["close"].astype(float).tolist()
     highs = df["high"].astype(float).tolist() if "high" in df.columns else closes
@@ -341,19 +341,19 @@ def evaluate_20_indicator_consensus(
     if is_sideways:
         action_type = "SIDEWAYS"
         signal_code = 1
-        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Sideways / নিরপেক্ষ (গবেষণামূলক পর্যবেক্ষণ)"
+        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Sideways / নিরপেক্ষ"
     elif ml_signal_code == 2 and bull_count >= MIN_STRONG_BUY_VOTES:
         action_type = "BUY"
         signal_code = 2
-        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Strong Bullish Setup (গবেষণামূলক পর্যবেক্ষণ)"
+        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Strong Bullish Setup"
     elif ml_signal_code == 0 or bear_count >= 12:
         action_type = "SELL"
         signal_code = 0
-        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Bearish / উচ্চ-ঝুঁকি সংকেত (সতর্কতামূলক পর্যবেক্ষণ)"
+        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Bearish / উচ্চ-ঝুঁকি সংকেত"
     else:
         action_type = "HOLD"
         signal_code = 1
-        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Neutral / Hold জোন (গবেষণামূলক পর্যবেক্ষণ)"
+        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Neutral / Hold জোন"
 
     return {
         "action_type": action_type,
