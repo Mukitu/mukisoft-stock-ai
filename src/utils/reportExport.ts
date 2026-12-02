@@ -19,8 +19,15 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+function sanitizeSymbol(symbol: string): string {
+  return (symbol || 'STOCK')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]+/g, '_');
+}
+
 /**
- * Formats a local timestamp as e.g. "02 Dec 2026, 10:54 AM".
+ * Formats a local timestamp as e.g. "02 Dec 2026, 11:02 AM".
  */
 export function formatExportTimestamp(date: Date = new Date()): string {
   const day = pad2(date.getDate());
@@ -41,6 +48,15 @@ export function formatExportFileDate(date: Date = new Date()): string {
 }
 
 /**
+ * Builds the official Report Reference ID: MS-{SYMBOL}-{YYYYMMDD}
+ */
+export function buildReportReferenceId(symbol: string, date: Date = new Date()): string {
+  const cleanSymbol = sanitizeSymbol(symbol);
+  const compactDate = `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}`;
+  return `MS-${cleanSymbol}-${compactDate}`;
+}
+
+/**
  * Builds the standardized export filename: {SYMBOL}_MukiSoft_Stock_AI_{YYYY-MM-DD}.{ext}
  */
 export function buildReportExportFilename(
@@ -48,11 +64,7 @@ export function buildReportExportFilename(
   ext: ReportExportFormat,
   date: Date = new Date()
 ): string {
-  const cleanSymbol = (symbol || 'STOCK')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]+/g, '_');
-  return `${cleanSymbol}_MukiSoft_Stock_AI_${formatExportFileDate(date)}.${ext}`;
+  return `${sanitizeSymbol(symbol)}_MukiSoft_Stock_AI_${formatExportFileDate(date)}.${ext}`;
 }
 
 function waitForNextFrames(): Promise<void> {
@@ -91,21 +103,38 @@ function triggerDataUrlDownload(dataUrl: string, filename: string): void {
   document.body.removeChild(link);
 }
 
+async function ensureWebFontsReady(): Promise<void> {
+  if (!('fonts' in document) || !document.fonts) return;
+  await document.fonts.ready;
+  const loadingTasks: Promise<FontFace>[] = [];
+  document.fonts.forEach((font) => {
+    if (font.status === 'unloaded') {
+      loadingTasks.push(font.load());
+    }
+  });
+  if (loadingTasks.length > 0) {
+    await Promise.allSettled(loadingTasks);
+    await document.fonts.ready;
+  }
+}
+
 async function captureIsolatedReportPng(element: HTMLElement): Promise<{
   dataUrl: string;
   width: number;
   height: number;
 }> {
-  if ('fonts' in document && document.fonts?.ready) {
-    await document.fonts.ready;
-  }
+  await ensureWebFontsReady();
   await waitForNextFrames();
 
   const rect = element.getBoundingClientRect();
   const safeWidth = Math.max(1, Math.round(rect.width));
   const safeHeight = Math.max(1, Math.round(rect.height));
-  // Use 3x pixelRatio when within safe browser canvas limits, otherwise 2x.
-  const pixelRatio = safeWidth * 3 <= 4200 && safeHeight * 3 <= 12000 ? 3 : 2;
+  const pixelRatio = 3;
+
+  const captureStyle: Partial<CSSStyleDeclaration> = {
+    textRendering: 'optimizeLegibility',
+    fontFeatureSettings: '"kern" 1, "liga" 1',
+  };
 
   const { toPng } = await import('html-to-image');
   let dataUrl: string;
@@ -114,6 +143,7 @@ async function captureIsolatedReportPng(element: HTMLElement): Promise<{
       pixelRatio,
       backgroundColor: '#f8fafc',
       cacheBust: false,
+      style: captureStyle,
     });
   } catch {
     dataUrl = await toPng(element, {
@@ -121,6 +151,7 @@ async function captureIsolatedReportPng(element: HTMLElement): Promise<{
       backgroundColor: '#f8fafc',
       cacheBust: false,
       skipFonts: true,
+      style: captureStyle,
     });
   }
 
@@ -138,7 +169,8 @@ async function captureIsolatedReportPng(element: HTMLElement): Promise<{
 }
 
 /**
- * Captures the isolated stock analysis report element and exports it as a crisp PNG or single-page PDF.
+ * Captures the isolated stock analysis report element at 3x resolution
+ * and exports it as a crisp PNG or a proportionally fitted single-page PDF.
  */
 export async function exportIsolatedReport({
   element,
@@ -160,11 +192,11 @@ export async function exportIsolatedReport({
   }
 
   const { jsPDF } = await import('jspdf');
-  const marginMm = 10;
+  const marginMm = 12;
   const aspectRatio = height / Math.max(1, width);
 
-  // Use standard A4 portrait/landscape when the report fits cleanly;
-  // for tall mobile-width captures, use a custom-height single page so nothing shrinks or clips.
+  // Fit standard A4 portrait/landscape cleanly for normal desktop captures;
+  // for tall narrow-screen captures, size a proportional single-page PDF so nothing shrinks or clips.
   const isWide = width > height * 1.15;
   const isVeryTall = aspectRatio > 1.55;
 
@@ -172,7 +204,10 @@ export async function exportIsolatedReport({
     ? new jsPDF({
         orientation: 'portrait',
         unit: 'mm',
-        format: [210, Math.min(850, Math.max(297, Math.round((210 - marginMm * 2) * aspectRatio + marginMm * 2)))],
+        format: [
+          210,
+          Math.min(850, Math.max(297, Math.round((210 - marginMm * 2) * aspectRatio + marginMm * 2))),
+        ],
         compress: true,
       })
     : new jsPDF({
@@ -192,9 +227,10 @@ export async function exportIsolatedReport({
   const offsetX = (pageWidth - renderWidth) / 2;
   const offsetY = Math.max(marginMm, (pageHeight - renderHeight) / 2);
 
-  pdf.setFillColor(248, 250, 252);
+  // Balanced pure white margins around the embedded 3x report sheet
+  pdf.setFillColor(255, 255, 255);
   pdf.rect(0, 0, pageWidth, pageHeight, 'F');
-  pdf.addImage(dataUrl, 'PNG', offsetX, offsetY, renderWidth, renderHeight, undefined, 'FAST');
+  pdf.addImage(dataUrl, 'PNG', offsetX, offsetY, renderWidth, renderHeight, undefined, 'SLOW');
   pdf.save(filename);
 
   return filename;

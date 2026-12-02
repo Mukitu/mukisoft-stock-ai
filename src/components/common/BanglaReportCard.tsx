@@ -76,7 +76,11 @@ export function BanglaReportCard({
           className="inline-flex items-center gap-2 text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
         >
           <span>২০টি টেকনিক্যাল ইন্ডিকেটর ও XGBoost ভোটের বিস্তারিত তালিকা</span>
-          {isVotesExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          {isVotesExpanded ? (
+            <ChevronUp className="w-4 h-4 export-hide" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="w-4 h-4 export-hide" aria-hidden="true" />
+          )}
         </button>
 
         {isVotesExpanded && (

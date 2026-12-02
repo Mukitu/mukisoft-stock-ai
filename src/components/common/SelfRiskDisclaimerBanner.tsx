@@ -24,7 +24,7 @@ export function SelfRiskDisclaimerBanner({ className = '' }: SelfRiskDisclaimerB
             to="/risk-disclosure"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-blue-800 hover:text-blue-900 underline underline-offset-2 font-semibold whitespace-nowrap"
+            className="export-hide text-blue-800 hover:text-blue-900 underline underline-offset-2 font-semibold whitespace-nowrap"
           >
             বিনিয়োগ ঝুঁকি ও নীতিমালা পড়ুন →
           </Link>

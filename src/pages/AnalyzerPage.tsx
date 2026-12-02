@@ -28,6 +28,7 @@ import {
   toBanglaDigits,
 } from '../utils/quantConsensus';
 import {
+  buildReportReferenceId,
   exportIsolatedReport,
   formatExportTimestamp,
   type ReportExportFormat,
@@ -84,6 +85,7 @@ export function AnalyzerPage() {
   const reportExportRef = useRef<HTMLDivElement | null>(null);
   const [exportingFormat, setExportingFormat] = useState<ReportExportFormat | null>(null);
   const [exportTimestamp, setExportTimestamp] = useState<string>('');
+  const [exportRefId, setExportRefId] = useState<string>('');
   const [exportError, setExportError] = useState<string | null>(null);
   const isExporting = exportingFormat !== null;
   const [authorizedKey, setAuthorizedKey] = useState<string>('');
@@ -435,6 +437,7 @@ export function AnalyzerPage() {
     const capturedAt = new Date();
     setExportError(null);
     setExportTimestamp(formatExportTimestamp(capturedAt));
+    setExportRefId(buildReportReferenceId(currentAnalysis.symbol, capturedAt));
     setExportingFormat(format);
 
     try {
@@ -973,7 +976,7 @@ export function AnalyzerPage() {
             ref={reportExportRef}
             className={
               isExporting
-                ? 'space-y-5 bg-slate-50 p-6 rounded-2xl border border-slate-200'
+                ? 'export-mode space-y-5 bg-slate-50 p-6 rounded-2xl border border-slate-200'
                 : 'space-y-6'
             }
           >
@@ -981,6 +984,7 @@ export function AnalyzerPage() {
               <ReportExportHeader
                 symbol={currentAnalysis.symbol}
                 exchange={currentAnalysis.exchange}
+                refId={exportRefId}
                 timestamp={exportTimestamp}
               />
             )}
@@ -1049,7 +1053,7 @@ export function AnalyzerPage() {
               forceExpandVotes={isExporting}
             />
 
-            {isExporting && <ReportExportFooter timestamp={exportTimestamp} />}
+            {isExporting && <ReportExportFooter refId={exportRefId} timestamp={exportTimestamp} />}
           </div>
 
           {/* Price Movement Chart */}
