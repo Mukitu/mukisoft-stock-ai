@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -8,17 +8,18 @@ import {
   Lock,
   MessageSquareText,
   RefreshCw,
-  Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import type { Exchange, TopPick } from '../types/market';
+import { findSectorBySymbol } from '../data/symbolCatalog';
 import { useTopPicks } from '../hooks/useMarketQueries';
 import { getBDMarketSession } from '../utils/bdMarketSession';
 import { BdappsSubscriptionCard } from '../components/bdapps/BdappsSubscriptionCard';
 import { FreeQuotaPaywallModal } from '../components/bdapps/FreeQuotaPaywallModal';
 import { FreeQuotaBanner } from '../components/common/FreeQuotaBanner';
 import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
+import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
 import { useFreeQuota } from '../hooks/useFreeQuota';
 import { BDAPPS_TOAST_EVENT, consumeBdappsToast } from '../services/bdappsService';
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
@@ -26,23 +27,16 @@ import {
   formatStrongBuyConsensusLine,
 } from '../utils/quantConsensus';
 
-const UNLOCK_PROMPT_BN =
-  'বাকি ৫টি Strong Bullish Setup পর্যবেক্ষণ ও পূর্ণ AI বিশ্লেষণ আনলক করতে আপনার Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন';
-
 export function HomePage() {
   const navigate = useNavigate();
   const [exchange, setExchange] = useState<Exchange>('DSE');
   const [symbolInput, setSymbolInput] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [unlockPrompt, setUnlockPrompt] = useState<string | null>(null);
-  const [cardHighlighted, setCardHighlighted] = useState(false);
   const [isCheckingQuota, setIsCheckingQuota] = useState(false);
   const [paywallOpen, setPaywallOpen] = useState(false);
   const [pendingSearch, setPendingSearch] = useState<{ symbol: string; exchange: Exchange } | null>(
     null
   );
-
-  const highlightTimerRef = useRef<number | null>(null);
 
   const session = getBDMarketSession();
   const {
@@ -50,6 +44,7 @@ export function HomePage() {
     remaining,
     liveResetSeconds,
     authorizeSymbolAnalysis,
+    canAnalyzeWithoutModal,
     markSubscribed,
   } = useFreeQuota();
   const { data: picksData, isLoading, isFetching, refetch } = useTopPicks();
@@ -73,9 +68,6 @@ export function HomePage() {
 
     return () => {
       window.removeEventListener(BDAPPS_TOAST_EVENT, onToastEvent);
-      if (highlightTimerRef.current !== null) {
-        window.clearTimeout(highlightTimerRef.current);
-      }
     };
   }, []);
 
@@ -87,6 +79,12 @@ export function HomePage() {
       navigate(
         `/analyzer?symbol=${encodeURIComponent(cleanSym)}&exchange=${targetExchange}${extraQuery}`
       );
+      return;
+    }
+
+    if (!canAnalyzeWithoutModal(cleanSym)) {
+      setPendingSearch({ symbol: cleanSym, exchange: targetExchange });
+      setPaywallOpen(true);
       return;
     }
 
@@ -123,31 +121,15 @@ export function HomePage() {
     }
   };
 
-  const handleLockedCardClick = () => {
-    setUnlockPrompt(UNLOCK_PROMPT_BN);
-    setToastMsg(UNLOCK_PROMPT_BN);
-    setCardHighlighted(true);
-
-    if (highlightTimerRef.current !== null) {
-      window.clearTimeout(highlightTimerRef.current);
-    }
-    highlightTimerRef.current = window.setTimeout(() => {
-      setCardHighlighted(false);
-    }, 2600);
-
-    const cardEl = document.getElementById('bdapps-subscription-card');
-    if (cardEl) {
-      cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-
-    window.setTimeout(() => {
-      const mobileInput = document.getElementById('bdapps-mobile-input') as HTMLInputElement | null;
-      mobileInput?.focus({ preventScroll: true });
-    }, 420);
+  const handleLockedCardClick = (lockedItem?: TopPick) => {
+    setPendingSearch(
+      lockedItem ? { symbol: lockedItem.symbol, exchange: lockedItem.exchange } : null
+    );
+    setPaywallOpen(true);
   };
 
   return (
-    <div className="flex-1 w-full max-w-full overflow-x-hidden">
+    <div className="flex-1 w-full max-w-full overflow-x-clip">
       {/* Dismissible Notification Toast (Unsubscribe Confirmation or Locked Card Prompt) */}
       {toastMsg && (
         <div className="bg-blue-50 border-b border-blue-200 px-3 sm:px-4 py-3 w-full max-w-full">
@@ -169,7 +151,7 @@ export function HomePage() {
       )}
 
       {/* Mobile-First Responsive Hero Section */}
-      <section className="bg-white border-b border-slate-200 py-5 sm:py-10 lg:py-16 w-full max-w-full overflow-x-hidden">
+      <section className="bg-white border-b border-slate-200 py-5 sm:py-10 lg:py-16 w-full max-w-full overflow-x-clip">
         <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 lg:gap-x-12 lg:gap-y-6 items-start">
           {/* Block 1: Compact Hero Header (order-1 on mobile, top-left on lg desktop) */}
           <div className="order-1 lg:col-span-7 lg:col-start-1 lg:row-start-1 flex flex-col justify-end space-y-2.5 sm:space-y-4 min-w-0">
@@ -189,10 +171,7 @@ export function HomePage() {
 
           {/* Block 2: BDApps (Robi & Cirkle) Subscription & OTP Card (order-2 above-the-fold on mobile, full right column on lg desktop) */}
           <div className="order-2 lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 flex flex-col w-full min-w-0">
-            <BdappsSubscriptionCard
-              highlighted={cardHighlighted}
-              unlockPrompt={unlockPrompt}
-            />
+            <BdappsSubscriptionCard />
           </div>
 
           {/* Block 3: Quick Stock Search & Trust Metrics (order-3 below subscription card on mobile, bottom-left on lg desktop) */}
@@ -216,17 +195,14 @@ export function HomePage() {
                 <option value="CSE">CSE (চট্টগ্রাম)</option>
               </select>
 
-              <div className="relative flex-1 min-w-0">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  required
-                  value={symbolInput}
-                  onChange={(e) => setSymbolInput(e.target.value.toUpperCase())}
-                  placeholder="কোম্পানির কোড (SQURPHARMA, GP)"
-                  className="w-full min-w-0 bg-white border border-slate-300 text-slate-900 text-sm rounded-xl pl-10 pr-3.5 py-3 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/15 uppercase font-medium"
-                />
-              </div>
+              <StockSearchAutocomplete
+                value={symbolInput}
+                onChange={setSymbolInput}
+                onSelect={(sym) => void launchAnalyzedSymbol(sym, exchange)}
+                required={true}
+                placeholder="কোড, নাম বা সেক্টর (SQURPHARMA, Bank)"
+                inputClassName="bg-white py-3 font-medium"
+              />
 
               <button
                 type="submit"
@@ -272,7 +248,7 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* 6-Card Daily Strong Buy Radar (1 Free + 5 Blurred Until Subscribed) */}
+      {/* 6-Card Daily Strong Buy Radar (2 Free + 4 Blurred Until Subscribed) */}
       <section className="py-12 sm:py-16 bg-slate-50 border-b border-slate-200 w-full max-w-full overflow-x-hidden">
         <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 min-w-0">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 sm:mb-10 min-w-0">
@@ -293,20 +269,20 @@ export function HomePage() {
           {/* Mandatory Self-Risk Disclaimer Banner above Live Radar */}
           <SelfRiskDisclaimerBanner className="mb-6" />
 
-          {!isSubscribed && picks.length > 1 && (
+          {!isSubscribed && picks.length > 2 && (
             <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-blue-200/90 rounded-xl px-4 py-3 text-xs sm:text-sm">
               <div className="flex items-start sm:items-center gap-2 text-slate-700 min-w-0">
                 <Lock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5 sm:mt-0" />
                 <span>
-                  প্রথম Strong Bullish Setup পর্যবেক্ষণটি <strong className="text-emerald-700">সম্পূর্ণ ফ্রি</strong>। বাকি ৫টি বিশ্লেষণ আনলক করতে Robi &amp; Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।
+                  প্রথম ২টি Strong Bullish Setup পর্যবেক্ষণ <strong className="text-emerald-700">সম্পূর্ণ ফ্রি</strong>। বাকি ৪টি বিশ্লেষণ আনলক করতে Robi &amp; Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।
                 </span>
               </div>
               <button
                 type="button"
-                onClick={handleLockedCardClick}
+                onClick={() => handleLockedCardClick()}
                 className="px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap self-start sm:self-center shrink-0 cursor-pointer"
               >
-                বাকি ৫টি আনলক করুন →
+                বাকি ৪টি আনলক করুন →
               </button>
             </div>
           )}
@@ -372,9 +348,9 @@ export function HomePage() {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 w-full min-w-0">
               {picks.slice(0, 6).map((item, idx) => {
-                const isLowTier = item.price < 100;
+                const sectorLabel = findSectorBySymbol(item.symbol);
                 const isPositive = item.change_pct >= 0;
-                const isLocked = !isSubscribed && idx > 0;
+                const isLocked = !isSubscribed && idx >= 2;
 
                 if (isLocked) {
                   return (
@@ -382,11 +358,11 @@ export function HomePage() {
                       key={`locked-${idx}`}
                       role="button"
                       tabIndex={0}
-                      onClick={handleLockedCardClick}
+                      onClick={() => handleLockedCardClick(item)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          handleLockedCardClick();
+                          handleLockedCardClick(item);
                         }
                       }}
                       aria-label={`প্রিমিয়াম Strong Bullish Setup পর্যবেক্ষণ #${idx + 1} আনলক করতে সাবস্ক্রাইব করুন`}
@@ -397,7 +373,7 @@ export function HomePage() {
                         <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
                           <div>
                             <div className="text-xs text-slate-500">
-                              {isLowTier ? 'Low-Cap Active' : 'Mid & Large-Cap'} · {item.exchange}
+                              {sectorLabel} · {item.exchange}
                             </div>
                             <div className="text-lg font-bold text-slate-900 mt-0.5">••••••••</div>
                           </div>
@@ -441,7 +417,7 @@ export function HomePage() {
 
                         <div className="space-y-1 max-w-[260px]">
                           <div className="text-[11px] font-bold text-emerald-700 uppercase tracking-wide">
-                            {isLowTier ? 'Low-Cap Active' : 'Mid & Large-Cap'} · #{idx + 1}
+                            {sectorLabel} · #{idx + 1}
                           </div>
                           <p className="text-xs sm:text-[13px] font-bold text-slate-900 leading-snug">
                             🔒 প্রিমিয়াম Strong Bullish Setup পর্যবেক্ষণ • আনলক করতে সাবস্ক্রাইব করুন
@@ -466,12 +442,12 @@ export function HomePage() {
                       <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
                         <div className="min-w-0">
                           <div className="text-xs text-slate-500 truncate">
-                            {isLowTier ? 'Low-Cap Active' : 'Mid & Large-Cap'} · {item.exchange} · RSI{' '}
+                            {sectorLabel} · {item.exchange} · RSI{' '}
                             <span className="font-mono-num">{item.rsi}</span>
                           </div>
                           <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                             <h3 className="text-lg font-bold text-slate-900">{item.symbol}</h3>
-                            {!isSubscribed && idx === 0 && (
+                            {!isSubscribed && idx < 2 && (
                               <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
                                 ফ্রি প্রিভিউ
                               </span>

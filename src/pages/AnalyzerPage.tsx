@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type For
 import { Link, useSearchParams } from 'react-router-dom';
 import { Check, ExternalLink, FileUp, Lock, RefreshCw, Trash2, TrendingUp } from 'lucide-react';
 import type { Exchange, ManualStockPayload, StockAnalysis } from '../types/market';
-import { DSE_CSE_SECTORS, findSectorBySymbol } from '../data/symbolCatalog';
 import {
   useDocumentAnalysisMutation,
   useManualAnalysisMutation,
@@ -35,16 +34,6 @@ import {
   type ReportExportFormat,
 } from '../utils/reportExport';
 
-const SECTOR_NAMES = Object.keys(DSE_CSE_SECTORS);
-const OTHER_SECTOR_LABEL = 'Other DSE / CSE Equities';
-
-function resolveSectorForSymbol(rawSymbol: string): string {
-  const clean = rawSymbol.trim().toUpperCase();
-  if (!clean) return SECTOR_NAMES[0];
-  const found = findSectorBySymbol(clean);
-  return SECTOR_NAMES.includes(found) ? found : OTHER_SECTOR_LABEL;
-}
-
 type PendingBlockedAction =
   | { type: 'live'; symbol: string; exchange: Exchange }
   | { type: 'manual'; payload: ManualStockPayload }
@@ -56,9 +45,6 @@ export function AnalyzerPage() {
   const initialExchange: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
 
   const [exchange, setExchange] = useState<Exchange>(initialExchange);
-  const [selectedSector, setSelectedSector] = useState<string>(() =>
-    initialSymbol ? resolveSectorForSymbol(initialSymbol) : SECTOR_NAMES[0]
-  );
   const [symbolInput, setSymbolInput] = useState<string>(initialSymbol);
   const [activeQuery, setActiveQuery] = useState<{ symbol: string; exchange: Exchange }>({
     symbol: initialSymbol,
@@ -100,6 +86,7 @@ export function AnalyzerPage() {
     remaining,
     liveResetSeconds,
     authorizeSymbolAnalysis,
+    canAnalyzeWithoutModal,
     markSubscribed,
   } = useFreeQuota();
 
@@ -152,6 +139,15 @@ export function AnalyzerPage() {
         return true;
       }
 
+      if (!canAnalyzeWithoutModal(clean)) {
+        setQuotaBlocked(true);
+        setAuthorizedKey('');
+        setOverrideAnalysis(null);
+        setPendingAction({ type: 'live', symbol: clean, exchange: exch });
+        setPaywallOpen(true);
+        return false;
+      }
+
       setIsAuthorizingQuota(true);
       try {
         const res = await authorizeSymbolAnalysis(clean);
@@ -170,12 +166,12 @@ export function AnalyzerPage() {
         setIsAuthorizingQuota(false);
       }
     },
-    [authorizeSymbolAnalysis, isSubscribed]
+    [authorizeSymbolAnalysis, canAnalyzeWithoutModal, isSubscribed]
   );
 
   // Authorize initial symbol or deep-link changes through server-enforced 24h quota
   useEffect(() => {
-    if (!activeQuery.symbol || quotaBlocked) return;
+    if (!activeQuery.symbol) return;
     if (isSubscribed) {
       setQuotaBlocked(false);
       setAuthorizedKey(`${activeQuery.exchange}:${activeQuery.symbol}`);
@@ -184,6 +180,19 @@ export function AnalyzerPage() {
     if (authorizedKey === `${activeQuery.exchange}:${activeQuery.symbol}`) {
       return;
     }
+    if (!canAnalyzeWithoutModal(activeQuery.symbol)) {
+      setQuotaBlocked(true);
+      setAuthorizedKey('');
+      setOverrideAnalysis(null);
+      setPendingAction({
+        type: 'live',
+        symbol: activeQuery.symbol,
+        exchange: activeQuery.exchange,
+      });
+      setPaywallOpen(true);
+      return;
+    }
+    if (quotaBlocked) return;
     void authorizeLiveSymbol(activeQuery.symbol, activeQuery.exchange);
   }, [
     activeQuery.symbol,
@@ -191,6 +200,7 @@ export function AnalyzerPage() {
     isSubscribed,
     authorizedKey,
     quotaBlocked,
+    canAnalyzeWithoutModal,
     authorizeLiveSymbol,
   ]);
 
@@ -229,9 +239,6 @@ export function AnalyzerPage() {
   useEffect(() => {
     const qSym = searchParams.get('symbol')?.trim().toUpperCase();
     const qExch: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
-    if (qSym) {
-      setSelectedSector(resolveSectorForSymbol(qSym));
-    }
     if (qSym && (qSym !== activeQuery.symbol || qExch !== activeQuery.exchange)) {
       setSymbolInput(qSym);
       setExchange(qExch);
@@ -241,17 +248,27 @@ export function AnalyzerPage() {
     }
   }, [searchParams, activeQuery.symbol, activeQuery.exchange]);
 
-  const handleAnalyzeSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    const clean = symbolInput.trim().toUpperCase();
+  const submitSymbolAnalysis = async (rawSym: string, targetExchange: Exchange) => {
+    const clean = rawSym.trim().toUpperCase();
     if (!clean) return;
-    setSelectedSector(resolveSectorForSymbol(clean));
+    setSymbolInput(clean);
     setOverrideAnalysis(null);
     setActionFeedback(null);
+
+    if (!isSubscribed && !canAnalyzeWithoutModal(clean)) {
+      setQuotaBlocked(true);
+      setAuthorizedKey('');
+      setPendingAction({ type: 'live', symbol: clean, exchange: targetExchange });
+      setActiveQuery({ symbol: clean, exchange: targetExchange });
+      setSearchParams({ symbol: clean, exchange: targetExchange });
+      setPaywallOpen(true);
+      return;
+    }
+
     setQuotaBlocked(false);
 
-    if (clean === activeQuery.symbol && exchange === activeQuery.exchange) {
-      const allowed = await authorizeLiveSymbol(clean, exchange);
+    if (clean === activeQuery.symbol && targetExchange === activeQuery.exchange) {
+      const allowed = await authorizeLiveSymbol(clean, targetExchange);
       if (allowed) {
         void refetch();
       }
@@ -259,8 +276,13 @@ export function AnalyzerPage() {
     }
 
     setAuthorizedKey('');
-    setActiveQuery({ symbol: clean, exchange });
-    setSearchParams({ symbol: clean, exchange });
+    setActiveQuery({ symbol: clean, exchange: targetExchange });
+    setSearchParams({ symbol: clean, exchange: targetExchange });
+  };
+
+  const handleAnalyzeSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await submitSymbolAnalysis(symbolInput, exchange);
   };
 
   const handleFilesSelected = (list: FileList | File[]) => {
@@ -292,6 +314,12 @@ export function AnalyzerPage() {
     const cleanSym = sym.trim().toUpperCase() || 'STOCK';
 
     if (!skipPrecheck && !isSubscribed) {
+      if (!canAnalyzeWithoutModal(cleanSym)) {
+        setQuotaBlocked(true);
+        setPendingAction({ type: 'document', files, symbol: cleanSym, exchange: exch });
+        setPaywallOpen(true);
+        return;
+      }
       const quotaCheck = await authorizeSymbolAnalysis(cleanSym);
       if (!quotaCheck.allowed) {
         setQuotaBlocked(true);
@@ -338,6 +366,12 @@ export function AnalyzerPage() {
     setManualError(null);
 
     if (!skipPrecheck && !isSubscribed) {
+      if (!canAnalyzeWithoutModal(payload.symbol)) {
+        setQuotaBlocked(true);
+        setPendingAction({ type: 'manual', payload });
+        setPaywallOpen(true);
+        return;
+      }
       const quotaCheck = await authorizeSymbolAnalysis(payload.symbol);
       if (!quotaCheck.allowed) {
         setQuotaBlocked(true);
@@ -479,7 +513,7 @@ export function AnalyzerPage() {
 
   return (
     <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 space-y-6">
-      {/* Unified Search & Sector Selector Card */}
+      {/* Unified Smart Search Bar */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
           <div>
@@ -487,7 +521,7 @@ export function AnalyzerPage() {
               DSE ও CSE কোয়ান্টিটেটিভ স্টক অ্যানালাইজার
             </h1>
             <p className="text-slate-500 text-sm mt-0.5">
-              সেক্টর বা ট্রেডিং কোড নির্বাচন করুন—১৭-ফিচার XGBoost ও ২০-ইন্ডিকেটর কনসেনসাস একসাথে যাচাই হবে।
+              ট্রেডিং কোড, কোম্পানির নাম বা সেক্টর লিখে খুঁজুন—১৭-ফিচার XGBoost ও ২০-ইন্ডিকেটর কনসেনসাস একসাথে যাচাই হবে।
             </p>
           </div>
           <button
@@ -497,66 +531,6 @@ export function AnalyzerPage() {
           >
             {showAdvancedInput ? 'ডকুমেন্ট / ম্যানুয়াল প্যানেল লুকান' : 'ডকুমেন্ট OCR বা ম্যানুয়াল OHLCV দিন →'}
           </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="sector-select" className="block text-xs font-semibold text-slate-600 mb-1.5">
-              ১. সেক্টর বাছাই করুন ({SECTOR_NAMES.length} সেক্টর)
-            </label>
-            <select
-              id="sector-select"
-              value={selectedSector}
-              onChange={(e) => {
-                const nextSec = e.target.value;
-                setSelectedSector(nextSec);
-                const firstSym = DSE_CSE_SECTORS[nextSec]?.[0];
-                if (firstSym) setSymbolInput(firstSym);
-              }}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
-            >
-              {SECTOR_NAMES.map((sec) => (
-                <option key={sec} value={sec}>
-                  {sec}
-                </option>
-              ))}
-              {selectedSector === OTHER_SECTOR_LABEL && (
-                <option value={OTHER_SECTOR_LABEL}>{OTHER_SECTOR_LABEL}</option>
-              )}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="stock-select" className="block text-xs font-semibold text-slate-600 mb-1.5">
-              ২. কোম্পানি সিলেক্ট করুন (Trading Code)
-            </label>
-            <select
-              id="stock-select"
-              value={
-                DSE_CSE_SECTORS[selectedSector]?.includes(symbolInput.trim().toUpperCase())
-                  ? symbolInput.trim().toUpperCase()
-                  : selectedSector === OTHER_SECTOR_LABEL && symbolInput.trim()
-                    ? symbolInput.trim().toUpperCase()
-                    : ''
-              }
-              onChange={(e) => {
-                if (e.target.value) setSymbolInput(e.target.value);
-              }}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
-            >
-              <option value="">-- কোম্পানি নির্বাচন করুন --</option>
-              {(DSE_CSE_SECTORS[selectedSector] || []).map((sym) => (
-                <option key={sym} value={sym}>
-                  {sym}
-                </option>
-              ))}
-              {selectedSector === OTHER_SECTOR_LABEL && symbolInput.trim() && (
-                <option value={symbolInput.trim().toUpperCase()}>
-                  {symbolInput.trim().toUpperCase()}
-                </option>
-              )}
-            </select>
-          </div>
         </div>
 
         <form onSubmit={handleAnalyzeSubmit} className="flex flex-col md:flex-row gap-3">
@@ -580,6 +554,7 @@ export function AnalyzerPage() {
           <StockSearchAutocomplete
             value={symbolInput}
             onChange={setSymbolInput}
+            onSelect={(sym) => void submitSymbolAnalysis(sym, exchange)}
           />
 
           <button
@@ -851,7 +826,7 @@ export function AnalyzerPage() {
             লাইভ DSE / CSE কোয়ান্টিটেটিভ বিশ্লেষণ শুরু করুন
           </p>
           <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
-            উপরের সেক্টর ও কোম্পানি তালিকা থেকে যেকোনো শেয়ার বাছাই করুন অথবা ট্রেডিং কোড লিখে “বিশ্লেষণ শুরু করুন” বাটনে ক্লিক করুন।
+            উপরের সার্চ বারে যেকোনো কোম্পানির কোড, নাম বা সেক্টর লিখে নির্বাচন করুন এবং “বিশ্লেষণ শুরু করুন” বাটনে ক্লিক করুন।
           </p>
         </div>
       ) : (isFetching || isAuthorizingQuota) && !currentAnalysis ? (

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Loader2, RefreshCw, RotateCcw } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Loader2, Lock, RefreshCw, RotateCcw } from 'lucide-react';
 import type { Exchange, TerminalTimeframe } from '../types/market';
-import { DSE_CSE_SECTORS, findSectorBySymbol } from '../data/symbolCatalog';
 import { useMarketTerminalHistory } from '../hooks/useMarketQueries';
+import { useFreeQuota } from '../hooks/useFreeQuota';
+import { isSymbolAlreadyUnlocked } from '../services/quotaService';
+import { FreeQuotaPaywallModal } from '../components/bdapps/FreeQuotaPaywallModal';
 import {
   TradingViewTerminal,
   type TerminalIndicatorToggles,
@@ -13,7 +15,7 @@ import { buildStructuredBanglaReport, toBanglaDigits } from '../utils/quantConse
 import { buildTimeframeOhlcv } from '../utils/chartTimeframes';
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
 
-const SECTOR_NAMES = Object.keys(DSE_CSE_SECTORS);
+const DEFAULT_MARKET_SYMBOL = 'SQURPHARMA';
 const TIMEFRAME_OPTIONS: { value: TerminalTimeframe; label: string; desc: string }[] = [
   { value: '1m', label: '1m', desc: 'ইন্ট্রাডে' },
   { value: '1D', label: '1D', desc: 'দৈনিক' },
@@ -21,20 +23,36 @@ const TIMEFRAME_OPTIONS: { value: TerminalTimeframe; label: string; desc: string
 ];
 
 export function MarketTerminalPage() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialSymbol = (searchParams.get('symbol') || '').trim().toUpperCase();
   const initialExchange: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
 
+  const {
+    quota,
+    isSubscribed,
+    liveResetSeconds,
+    authorizeSymbolAnalysis,
+    canAnalyzeWithoutModal,
+    markSubscribed,
+  } = useFreeQuota();
+
   const [exchange, setExchange] = useState<Exchange>(initialExchange);
-  const [sector, setSector] = useState<string>(() => {
-    const found = initialSymbol ? findSectorBySymbol(initialSymbol) : '';
-    return SECTOR_NAMES.includes(found) ? found : SECTOR_NAMES[0];
+  const [symbol, setSymbol] = useState<string>(() => {
+    if (initialSymbol) return initialSymbol;
+    return quota.symbols[0] || DEFAULT_MARKET_SYMBOL;
   });
-  const [symbol, setSymbol] = useState<string>(initialSymbol);
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const latestSearchRef = useRef<string>('');
+  const [searchQuery, setSearchQuery] = useState<string>(() => {
+    if (initialSymbol) return initialSymbol;
+    return quota.symbols[0] || DEFAULT_MARKET_SYMBOL;
+  });
+  const latestSearchRef = useRef<string>(initialSymbol || quota.symbols[0] || DEFAULT_MARKET_SYMBOL);
+  const attemptedConsumeRef = useRef<string>('');
   const [timeframe, setTimeframe] = useState<TerminalTimeframe>('1D');
   const [resetCounter, setResetCounter] = useState(0);
+  const [paywallOpen, setPaywallOpen] = useState(false);
+  const [pendingReportRedirect, setPendingReportRedirect] = useState(false);
+  const [isCheckingReportQuota, setIsCheckingReportQuota] = useState(false);
 
   // All technical indicators start OFF by default for a clean pure candlestick chart
   const [toggles, setToggles] = useState<TerminalIndicatorToggles>({
@@ -52,19 +70,24 @@ export function MarketTerminalPage() {
     if (qSym && (qSym !== symbol || qExch !== exchange)) {
       setSymbol(qSym);
       setExchange(qExch);
-      const found = findSectorBySymbol(qSym);
-      if (SECTOR_NAMES.includes(found)) setSector(found);
+      setSearchQuery(qSym);
+      latestSearchRef.current = qSym;
     }
   }, [searchParams, symbol, exchange]);
 
-  // Automatically load the default sector stock when opening /market directly without consuming any quota
+  // Share the same 2-free-stock quota for AI signals on /market
+  const isSymbolUnlocked =
+    isSubscribed || (Boolean(symbol) && isSymbolAlreadyUnlocked(quota, symbol));
+  const isAiLocked = Boolean(symbol) && !isSymbolUnlocked;
+
   useEffect(() => {
-    if (!symbol) {
-      const defaultSym =
-        DSE_CSE_SECTORS[sector]?.[0] || DSE_CSE_SECTORS[SECTOR_NAMES[0]]?.[0] || '';
-      if (defaultSym) setSymbol(defaultSym);
-    }
-  }, [symbol, sector]);
+    if (!symbol || isSubscribed) return;
+    if (isSymbolAlreadyUnlocked(quota, symbol)) return;
+    if (!canAnalyzeWithoutModal(symbol)) return;
+    if (attemptedConsumeRef.current === symbol) return;
+    attemptedConsumeRef.current = symbol;
+    void authorizeSymbolAnalysis(symbol);
+  }, [symbol, isSubscribed, quota, canAnalyzeWithoutModal, authorizeSymbolAnalysis]);
 
   const {
     data: analysis,
@@ -88,23 +111,13 @@ export function MarketTerminalPage() {
     [analysis, timeframe, symbol]
   );
 
-  const sectorSymbols = useMemo(() => {
-    const list = DSE_CSE_SECTORS[sector] || [];
-    if (symbol && !list.includes(symbol)) {
-      return [symbol, ...list];
-    }
-    return list;
-  }, [sector, symbol]);
-
   const updateSelection = (nextSym: string, nextExch: Exchange) => {
     const clean = nextSym.trim().toUpperCase();
     if (!clean) return;
     setSymbol(clean);
     setExchange(nextExch);
-    const found = findSectorBySymbol(clean);
-    if (SECTOR_NAMES.includes(found)) {
-      setSector(found);
-    }
+    setSearchQuery(clean);
+    latestSearchRef.current = clean;
     setSearchParams({ symbol: clean, exchange: nextExch });
   };
 
@@ -112,8 +125,46 @@ export function MarketTerminalPage() {
     const clean = raw.trim().toUpperCase();
     if (!clean) return;
     updateSelection(clean, exchange);
-    latestSearchRef.current = '';
-    setSearchQuery('');
+  };
+
+  const handleOpenFullAnalyzer = async () => {
+    const targetSym = symbol.trim().toUpperCase();
+    if (!targetSym) return;
+
+    if (isSubscribed || isSymbolAlreadyUnlocked(quota, targetSym)) {
+      navigate(`/analyzer?symbol=${encodeURIComponent(targetSym)}&exchange=${exchange}`);
+      return;
+    }
+
+    if (!canAnalyzeWithoutModal(targetSym)) {
+      setPendingReportRedirect(true);
+      setPaywallOpen(true);
+      return;
+    }
+
+    setIsCheckingReportQuota(true);
+    try {
+      const check = await authorizeSymbolAnalysis(targetSym);
+      if (!check.allowed) {
+        setPendingReportRedirect(true);
+        setPaywallOpen(true);
+        return;
+      }
+      navigate(`/analyzer?symbol=${encodeURIComponent(targetSym)}&exchange=${exchange}`);
+    } finally {
+      setIsCheckingReportQuota(false);
+    }
+  };
+
+  const handleModalSubscribed = () => {
+    markSubscribed();
+    setPaywallOpen(false);
+    if (pendingReportRedirect && symbol) {
+      setPendingReportRedirect(false);
+      navigate(`/analyzer?symbol=${encodeURIComponent(symbol)}&exchange=${exchange}`);
+    } else {
+      setPendingReportRedirect(false);
+    }
   };
 
   const toggleKey = (key: keyof TerminalIndicatorToggles) => {
@@ -130,57 +181,9 @@ export function MarketTerminalPage() {
 
   return (
     <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 space-y-5">
-      {/* Toolbar: Sector, Company Dropdown, Search Bar, Exchange, Timeframe & Indicators */}
+      {/* Toolbar: Unified Smart Search Bar, Exchange Toggle, Timeframe & Indicators */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-        {/* Row 1: Sector & Company Dropdowns */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="tv-sector" className="block text-[11px] font-semibold text-slate-500 mb-1">
-              ১. সেক্টর বাছাই করুন ({toBanglaDigits(SECTOR_NAMES.length)} সেক্টর)
-            </label>
-            <select
-              id="tv-sector"
-              value={sector}
-              onChange={(e) => {
-                const nextSec = e.target.value;
-                setSector(nextSec);
-                const first = DSE_CSE_SECTORS[nextSec]?.[0];
-                if (first) updateSelection(first, exchange);
-              }}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-700"
-            >
-              {SECTOR_NAMES.map((sec) => (
-                <option key={sec} value={sec}>
-                  {sec}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="tv-symbol" className="block text-[11px] font-semibold text-slate-500 mb-1">
-              ২. কোম্পানি সিলেক্ট করুন (Trading Code)
-            </label>
-            <select
-              id="tv-symbol"
-              value={symbol}
-              onChange={(e) => {
-                const nextSym = e.target.value;
-                if (nextSym) updateSelection(nextSym, exchange);
-              }}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-700"
-            >
-              <option value="">-- কোম্পানি নির্বাচন করুন --</option>
-              {sectorSymbols.map((sym) => (
-                <option key={sym} value={sym}>
-                  {sym} / BDT ({exchange})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Row 2: Exchange Toggle + Separate Autocomplete Search Box + Action Button */}
+        {/* Exchange Toggle + Unified Autocomplete Search Box + Action Buttons */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -205,16 +208,15 @@ export function MarketTerminalPage() {
             ))}
           </div>
 
-          <div className="flex-1">
-            <StockSearchAutocomplete
-              value={searchQuery}
-              onChange={(v) => {
-                const upper = v.toUpperCase();
-                latestSearchRef.current = upper;
-                setSearchQuery(upper);
-              }}
-            />
-          </div>
+          <StockSearchAutocomplete
+            value={searchQuery}
+            onChange={(v) => {
+              const upper = v.toUpperCase();
+              latestSearchRef.current = upper;
+              setSearchQuery(upper);
+            }}
+            onSelect={(sym) => commitSearchSymbol(sym)}
+          />
 
           <button
             type="submit"
@@ -224,12 +226,14 @@ export function MarketTerminalPage() {
             চার্ট দেখুন
           </button>
 
-          <Link
-            to={`/analyzer?symbol=${encodeURIComponent(symbol)}&exchange=${exchange}`}
-            className="shrink-0 text-center bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold py-3 px-5 rounded-xl transition-colors whitespace-nowrap"
+          <button
+            type="button"
+            disabled={!symbol || isCheckingReportQuota}
+            onClick={() => void handleOpenFullAnalyzer()}
+            className="shrink-0 text-center bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold py-3 px-5 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
           >
-            পূর্ণ AI রিপোর্ট
-          </Link>
+            {isCheckingReportQuota ? 'যাচাই হচ্ছে...' : 'পূর্ণ AI রিপোর্ট'}
+          </button>
         </form>
 
         {/* Timeframe & Indicator Toggle Bar */}
@@ -314,31 +318,94 @@ export function MarketTerminalPage() {
             {analysis ? `৳ ${analysis.current_price.toFixed(2)}` : isFetching ? 'সংগ্রহ হচ্ছে...' : '—'}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 p-4 rounded-xl">
-          <div className="text-[11px] text-slate-500">কনসেনসাস সিগন্যাল</div>
+        <div className="relative overflow-hidden bg-white border border-slate-200 p-4 rounded-xl">
           <div
-            className={`text-sm font-bold mt-1 truncate ${
-              analysis?.action_type === 'BUY'
-                ? 'text-emerald-700'
-                : analysis?.action_type === 'SELL'
-                  ? 'text-rose-700'
-                  : 'text-amber-700'
-            }`}
+            aria-hidden={isAiLocked}
+            className={isAiLocked ? 'blur-sm select-none pointer-events-none' : ''}
           >
-            {analysis ? analysis.signal : '—'}
+            <div className="text-[11px] text-slate-500">কনসেনসাস সিগন্যাল</div>
+            <div
+              className={`text-sm font-bold mt-1 truncate ${
+                analysis?.action_type === 'BUY'
+                  ? 'text-emerald-700'
+                  : analysis?.action_type === 'SELL'
+                    ? 'text-rose-700'
+                    : 'text-amber-700'
+              }`}
+            >
+              {analysis ? analysis.signal : '—'}
+            </div>
           </div>
+          {isAiLocked && (
+            <button
+              type="button"
+              onClick={() => {
+                setPendingReportRedirect(false);
+                setPaywallOpen(true);
+              }}
+              aria-label="কনসেনসাস সিগন্যাল আনলক করতে সাবস্ক্রাইব করুন"
+              className="absolute inset-0 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-2 cursor-pointer hover:bg-white/40 transition-colors"
+            >
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-[11px] font-bold shadow-xs">
+                <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                <span>আনলক করুন</span>
+              </span>
+            </button>
+          )}
         </div>
-        <div className="bg-white border border-slate-200 p-4 rounded-xl">
-          <div className="text-[11px] text-slate-500">টার্গেট প্রাইস (R1)</div>
-          <div className="text-base font-bold text-emerald-700 font-mono-num mt-0.5">
-            {analysis ? `৳ ${analysis.target_price.toFixed(2)}` : '—'}
+        <div className="relative overflow-hidden bg-white border border-slate-200 p-4 rounded-xl">
+          <div
+            aria-hidden={isAiLocked}
+            className={isAiLocked ? 'blur-sm select-none pointer-events-none' : ''}
+          >
+            <div className="text-[11px] text-slate-500">টার্গেট প্রাইস (R1)</div>
+            <div className="text-base font-bold text-emerald-700 font-mono-num mt-0.5">
+              {analysis ? `৳ ${analysis.target_price.toFixed(2)}` : '—'}
+            </div>
           </div>
+          {isAiLocked && (
+            <button
+              type="button"
+              onClick={() => {
+                setPendingReportRedirect(false);
+                setPaywallOpen(true);
+              }}
+              aria-label="টার্গেট প্রাইস আনলক করতে সাবস্ক্রাইব করুন"
+              className="absolute inset-0 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-2 cursor-pointer hover:bg-white/40 transition-colors"
+            >
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-[11px] font-bold shadow-xs">
+                <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                <span>আনলক করুন</span>
+              </span>
+            </button>
+          )}
         </div>
-        <div className="bg-white border border-slate-200 p-4 rounded-xl col-span-2 sm:col-span-1">
-          <div className="text-[11px] text-slate-500">নিরাপদ স্টপ-লস (S1)</div>
-          <div className="text-base font-bold text-rose-700 font-mono-num mt-0.5">
-            {analysis ? `৳ ${analysis.stop_loss.toFixed(2)}` : '—'}
+        <div className="relative overflow-hidden bg-white border border-slate-200 p-4 rounded-xl col-span-2 sm:col-span-1">
+          <div
+            aria-hidden={isAiLocked}
+            className={isAiLocked ? 'blur-sm select-none pointer-events-none' : ''}
+          >
+            <div className="text-[11px] text-slate-500">নিরাপদ স্টপ-লস (S1)</div>
+            <div className="text-base font-bold text-rose-700 font-mono-num mt-0.5">
+              {analysis ? `৳ ${analysis.stop_loss.toFixed(2)}` : '—'}
+            </div>
           </div>
+          {isAiLocked && (
+            <button
+              type="button"
+              onClick={() => {
+                setPendingReportRedirect(false);
+                setPaywallOpen(true);
+              }}
+              aria-label="নিরাপদ স্টপ-লস আনলক করতে সাবস্ক্রাইব করুন"
+              className="absolute inset-0 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-2 cursor-pointer hover:bg-white/40 transition-colors"
+            >
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-[11px] font-bold shadow-xs">
+                <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                <span>আনলক করুন</span>
+              </span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -407,23 +474,60 @@ export function MarketTerminalPage() {
 
       {/* Quick Bangla AI Summary */}
       {report && analysis && (
-        <section className="bg-white border border-slate-200 p-6 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-5">
-          <div className="space-y-1.5">
-            <div className="text-xs font-semibold text-blue-700">
-              {report.consensusVerdictLine}
-            </div>
-            <h2 className="text-base font-bold text-slate-900">{report.decisionTitle}</h2>
-            <p className="text-sm text-slate-700 leading-relaxed">{report.decisionSummary}</p>
-            <p className="text-xs text-slate-600">{report.actionNote}</p>
-          </div>
-          <Link
-            to={`/analyzer?symbol=${encodeURIComponent(symbol)}&exchange=${exchange}`}
-            className="shrink-0 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold px-6 py-3 rounded-xl transition-colors text-center whitespace-nowrap"
+        <section className="relative overflow-hidden bg-white border border-slate-200 p-6 rounded-xl">
+          <div
+            aria-hidden={isAiLocked}
+            className={`flex flex-col md:flex-row md:items-center justify-between gap-5 ${
+              isAiLocked ? 'blur-sm select-none pointer-events-none' : ''
+            }`}
           >
-            বিস্তারিত অ্যানালাইজারে যান
-          </Link>
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-blue-700">
+                {report.consensusVerdictLine}
+              </div>
+              <h2 className="text-base font-bold text-slate-900">{report.decisionTitle}</h2>
+              <p className="text-sm text-slate-700 leading-relaxed">{report.decisionSummary}</p>
+              <p className="text-xs text-slate-600">{report.actionNote}</p>
+            </div>
+            <button
+              type="button"
+              disabled={isCheckingReportQuota}
+              onClick={() => void handleOpenFullAnalyzer()}
+              className="shrink-0 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold px-6 py-3 rounded-xl transition-colors text-center whitespace-nowrap cursor-pointer"
+            >
+              {isCheckingReportQuota ? 'যাচাই হচ্ছে...' : 'বিস্তারিত অ্যানালাইজারে যান'}
+            </button>
+          </div>
+          {isAiLocked && (
+            <button
+              type="button"
+              onClick={() => {
+                setPendingReportRedirect(false);
+                setPaywallOpen(true);
+              }}
+              aria-label="AI সারসংক্ষেপ আনলক করতে সাবস্ক্রাইব করুন"
+              className="absolute inset-0 bg-white/60 backdrop-blur-[2px] flex items-center justify-center p-4 text-center cursor-pointer hover:bg-white/50 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-bold shadow-sm">
+                <Lock className="w-4 h-4 text-amber-300 shrink-0" />
+                <span>আজকের ২টি ফ্রি বিশ্লেষণ শেষ • Robi &amp; Cirkle দিয়ে আনলক করুন</span>
+              </span>
+            </button>
+          )}
         </section>
       )}
+
+      {/* Tamper-Proof 24-Hour Free Quota Paywall Modal */}
+      <FreeQuotaPaywallModal
+        isOpen={!isSubscribed && paywallOpen}
+        resetInSeconds={liveResetSeconds}
+        requestedSymbol={symbol || undefined}
+        onClose={() => {
+          setPaywallOpen(false);
+          setPendingReportRedirect(false);
+        }}
+        onSubscribed={handleModalSubscribed}
+      />
     </main>
   );
 }
