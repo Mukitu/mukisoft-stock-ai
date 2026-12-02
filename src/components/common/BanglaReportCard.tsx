@@ -7,11 +7,14 @@ import { SelfRiskDisclaimerBanner } from './SelfRiskDisclaimerBanner';
 export function BanglaReportCard({
   analysis,
   showVotesByDefault = true,
+  forceExpandVotes = false,
 }: {
   analysis: StockAnalysis;
   showVotesByDefault?: boolean;
+  forceExpandVotes?: boolean;
 }) {
   const [showVotes, setShowVotes] = useState(showVotesByDefault);
+  const isVotesExpanded = forceExpandVotes || showVotes;
   const report = buildStructuredBanglaReport(analysis);
 
   return (
@@ -69,13 +72,14 @@ export function BanglaReportCard({
         <button
           type="button"
           onClick={() => setShowVotes((prev) => !prev)}
+          aria-expanded={isVotesExpanded}
           className="inline-flex items-center gap-2 text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
         >
           <span>২০টি টেকনিক্যাল ইন্ডিকেটর ও XGBoost ভোটের বিস্তারিত তালিকা</span>
-          {showVotes ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          {isVotesExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
         </button>
 
-        {showVotes && (
+        {isVotesExpanded && (
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {analysis.votes.map((v) => (
               <div
