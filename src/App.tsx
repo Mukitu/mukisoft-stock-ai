@@ -32,13 +32,40 @@ function ScrollToTop() {
   return null;
 }
 
+function AnalyticsIgnoreSync() {
+  const { search } = useLocation();
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(search);
+      const ignoreFlag = params.get('ignore_analytics');
+      if (ignoreFlag === 'true') {
+        localStorage.setItem('ms_ignore_analytics', '1');
+      } else if (ignoreFlag === 'false') {
+        localStorage.removeItem('ms_ignore_analytics');
+      }
+    } catch {
+      // Ignore storage errors in restricted contexts
+    }
+  }, [search]);
+  return null;
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <ScrollToTop />
+        <AnalyticsIgnoreSync />
         <SessionEnforcer />
-        <Analytics />
+        <Analytics
+          beforeSend={(event) => {
+            try {
+              return localStorage.getItem('ms_ignore_analytics') === '1' ? null : event;
+            } catch {
+              return event;
+            }
+          }}
+        />
         <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-slate-50 text-slate-900">
           <MarketTickerBar />
           <Navbar />
