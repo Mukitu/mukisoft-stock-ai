@@ -809,7 +809,7 @@ export function AnalyzerPage() {
               আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে!
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
-              অপেক্ষা না করে এখনই আনলিমিটেড DSE ও CSE স্টক AI বিশ্লেষণ ও ৬টি Strong Bullish Setup পর্যবেক্ষণ আনলক করতে আপনার Robi &amp; Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।
+              অপেক্ষা না করে এখনই আনলিমিটেড DSE ও CSE স্টক AI বিশ্লেষণ ও Top ৯টি Strong Bullish Setup পর্যবেক্ষণ আনলক করতে আপনার Robi &amp; Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।
             </p>
           </div>
           <button

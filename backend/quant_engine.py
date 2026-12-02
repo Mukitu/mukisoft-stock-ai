@@ -5,10 +5,10 @@ Single source of truth imported by both backend/main.py and scripts/generate_dai
 Strict Zero-Demo, 100% Real-Time Rules:
 - Zero hardcoded/mock/synthetic stocks or fabricated linear RSI/return approximations.
 - Strong Buy requires simultaneously:
-    1. Genuine XGBoost ML prediction signal_code == 2 (from real 90D computed time-series features)
-    2. At least 15 out of 20 bullish technical indicator votes (15/20 to 20/20)
+    1. Genuine XGBoost ML prediction signal_code == 2 (from real 90D/260D computed time-series features)
+    2. At least 14 out of 20 bullish technical indicator votes (14/20 to 20/20)
     3. Non-sideways market regime (is_sideways == False)
-    4. Active price & momentum (price >= 12.0 BDT, change_pct > 0, volume > 0)
+    4. Active price & momentum (price >= 12.0 BDT, change_pct > 0, volume > 0, RSI 42..72)
 - Never relabels Hold or Sideways stocks into Strong Buy.
 """
 
@@ -41,8 +41,13 @@ SIGNAL_MAP = {
     2: "Strong Buy",
 }
 
-MIN_STRONG_BUY_VOTES = 15
+MIN_STRONG_BUY_VOTES = 14
 MIN_STRONG_BUY_PRICE = 12.0
+MIN_STRONG_BUY_RSI = 42.0
+MAX_STRONG_BUY_RSI = 72.0
+MIN_STRONG_BUY_CONFIDENCE = 55.0
+MIN_STRONG_BUY_VOL_RATIO = 0.25
+TOP_PICKS_LIMIT = 9
 
 
 try:
@@ -532,65 +537,121 @@ def compute_real_buy_score(analysis: dict[str, Any]) -> float:
     return round(score, 2)
 
 
-def select_genuine_top_picks(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def is_genuine_strong_bullish(item: dict[str, Any]) -> bool:
     """
-    Strictly select ONLY genuine Strong Buy stocks passing EVERY real-time filter:
-      1. price >= 12.0 BDT, positive momentum (change_pct > 0), non-sideways, volume > 0
-      2. ML Strong Buy verdict (ml_signal_code == 2 and signal_code == 2)
-      3. 15 to 20 bullish technical indicator votes (15 <= bull_votes <= 20)
-      4. Never relabels Hold/Sideways stocks and never uses static/hardcoded picks.
-    Selects up to 3 low-cap (12–99.99 BDT) + up to 3 mid/large-cap (>= 100 BDT)
-    (filling remaining slots up to 6 from the highest-ranked genuine candidates if one bucket has < 3),
-    and strictly orders the final top 6 from #1 most profitable / highest-confidence / best risk-reward downward.
+    Strictly validates whether a stock analysis or candidate passes every genuine
+    Strong Bullish criterion on real market data (never Neutral, Hold, Bearish,
+    overbought > 72, downtrend < 42, sideways, or zero-volume).
     """
-    genuine = [
-        c for c in candidates
-        if int(c.get("signal_code", 1)) == 2
-        and int(c.get("ml_signal_code", 1)) == 2
-        and not bool(c.get("is_sideways", False))
-        and MIN_STRONG_BUY_VOTES <= int(c.get("bull_votes", 0)) <= 20
-        and float(c.get("price", 0.0)) >= MIN_STRONG_BUY_PRICE
-        and float(c.get("change_pct", 0.0)) > 0.0
-        and float(c.get("volume", 1.0)) > 0.0
-    ]
+    if not isinstance(item, dict):
+        return False
+    action_type = str(item.get("action_type") or "").strip().upper()
+    if action_type and action_type != "BUY":
+        return False
+
+    price = float(item.get("current_price", item.get("price", 0.0)) or 0.0)
+    target = float(item.get("target_price", 0.0) or 0.0)
+    change_pct = float(item.get("change_pct", 0.0) or 0.0)
+    volume = float(item.get("volume", 0.0) or 0.0)
+    vol_ratio = float(item.get("vol_ratio", 0.0) or 0.0)
+    rsi = float(item.get("rsi", 0.0) or 0.0)
+    confidence = float(item.get("confidence", 0.0) or 0.0)
+    bull_votes = int(item.get("bull_votes", 0) or 0)
+    signal_code = int(item.get("signal_code", 1) or 1)
+    ml_signal_code = int(item.get("ml_signal_code", signal_code) or signal_code)
+    is_sideways = bool(item.get("is_sideways", False))
+
+    return (
+        signal_code == 2
+        and ml_signal_code == 2
+        and not is_sideways
+        and MIN_STRONG_BUY_VOTES <= bull_votes <= 20
+        and price >= MIN_STRONG_BUY_PRICE
+        and target > price
+        and change_pct > 0.0
+        and volume > 0.0
+        and vol_ratio >= MIN_STRONG_BUY_VOL_RATIO
+        and confidence >= MIN_STRONG_BUY_CONFIDENCE
+        and MIN_STRONG_BUY_RSI <= rsi <= MAX_STRONG_BUY_RSI
+    )
+
+
+def build_top_pick_entry(full: dict[str, Any], exchange: str = "DSE") -> dict[str, Any]:
+    """Builds a canonical TopPick payload directly from analyze_ohlcv_dataframe() output."""
+    return {
+        "symbol": str(full["symbol"]).strip().upper(),
+        "exchange": exchange if exchange in {"DSE", "CSE"} else str(full.get("exchange") or "DSE"),
+        "price": round(float(full["current_price"]), 2),
+        "change_pct": round(float(full["change_pct"]), 2),
+        "volume": int(full["volume"]),
+        "vol_ratio": round(float(full["vol_ratio"]), 2),
+        "signal_code": int(full["signal_code"]),
+        "ml_signal_code": int(full["ml_signal_code"]),
+        "signal": str(full["signal"]),
+        "confidence": round(float(full["confidence"]), 2),
+        "buy_score": compute_real_buy_score(full),
+        "target_price": round(float(full["target_price"]), 2),
+        "stop_loss": round(float(full["stop_loss"]), 2),
+        "rsi": round(float(full["rsi"]), 2),
+        "bull_votes": int(full["bull_votes"]),
+        "total_votes": int(full.get("total_votes", 20)),
+        "is_sideways": bool(full["is_sideways"]),
+    }
+
+
+def select_genuine_top_picks(
+    candidates: list[dict[str, Any]],
+    limit: int = TOP_PICKS_LIMIT,
+) -> list[dict[str, Any]]:
+    """
+    Strictly select ONLY genuine Strong Bullish stocks passing EVERY real-time filter:
+      1. price >= 12.0 BDT, positive momentum (change_pct > 0), non-sideways
+      2. Healthy volume (volume > 0, vol_ratio >= 0.25) and valid RSI momentum (42 <= RSI <= 72)
+      3. ML Strong Buy verdict (ml_signal_code == 2 and signal_code == 2), confidence >= 55%
+      4. Positive upside prediction (target_price > price) and 14..20 bullish indicator votes
+      5. Never relabels Hold/Neutral/Bearish/Sideways stocks and never pads with weak picks.
+    Ranks strictly in descending order of strength across the entire market so #1 and #2
+    are always the absolute strongest setups (e.g. 20/20 or 19/20 + highest ML confidence + R:R)
+    followed by #3 through #9.
+    """
+    deduped: dict[str, dict[str, Any]] = {}
+    for c in candidates:
+        if not is_genuine_strong_bullish(c):
+            continue
+        sym = str(c.get("symbol") or "").strip().upper()
+        if not sym:
+            continue
+        prev = deduped.get(sym)
+        if prev is None or (
+            int(c.get("bull_votes", 0)),
+            float(c.get("confidence", 0.0)),
+            float(c.get("buy_score", 0.0)),
+        ) > (
+            int(prev.get("bull_votes", 0)),
+            float(prev.get("confidence", 0.0)),
+            float(prev.get("buy_score", 0.0)),
+        ):
+            deduped[sym] = c
 
     def _risk_reward(item: dict[str, Any]) -> float:
-        price = max(0.01, float(item.get("price", 0.0) or 0.01))
+        price = max(0.01, float(item.get("price", item.get("current_price", 0.0)) or 0.01))
         target = float(item.get("target_price", price) or price)
         stop = float(item.get("stop_loss", price * 0.96) or (price * 0.96))
         up = max(0.0, (target - price) / price)
         down = max(0.005, (price - stop) / price)
         return up / down
 
-    def rank_key(item: dict[str, Any]) -> tuple[float, float, float, int, float]:
+    def rank_key(item: dict[str, Any]) -> tuple[int, float, float, float, float, float]:
         return (
-            -float(item.get("buy_score", 0.0)),
-            -_risk_reward(item),
-            -float(item.get("confidence", 0.0)),
-            -int(item.get("bull_votes", 0)),
-            -float(item.get("change_pct", 0.0)),
+            -int(item.get("bull_votes", 0) or 0),
+            -round(float(item.get("confidence", 0.0) or 0.0), 1),
+            -round(_risk_reward(item), 2),
+            -float(item.get("confidence", 0.0) or 0.0),
+            -float(item.get("buy_score", 0.0) or 0.0),
+            -float(item.get("change_pct", 0.0) or 0.0),
         )
 
-    low_ranked = sorted(
-        [c for c in genuine if MIN_STRONG_BUY_PRICE <= float(c["price"]) < 100.0],
-        key=rank_key,
-    )
-    high_ranked = sorted(
-        [c for c in genuine if float(c["price"]) >= 100.0],
-        key=rank_key,
-    )
-
-    selected = low_ranked[:3] + high_ranked[:3]
-    if len(selected) < 6:
-        selected_syms = {str(item["symbol"]).upper() for item in selected}
-        leftovers = sorted(
-            [c for c in genuine if str(c["symbol"]).upper() not in selected_syms],
-            key=rank_key,
-        )
-        selected.extend(leftovers[: 6 - len(selected)])
-
-    # Strictly order the final top 6 so the #1 most profitable / highest-confidence setup is always first
-    return sorted(selected, key=rank_key)[:6]
+    return sorted(deduped.values(), key=rank_key)[: max(1, int(limit))]
 
 
 def rank_active_market_candidates(live_df: pd.DataFrame) -> list[dict[str, Any]]:
@@ -606,6 +667,10 @@ def rank_active_market_candidates(live_df: pd.DataFrame) -> list[dict[str, Any]]
     df = live_df.copy()
     df.columns = [str(c).lower().strip() for c in df.columns]
     sym_col = "symbol" if "symbol" in df.columns else df.columns[1]
+    has_board_volume = (
+        "volume" in df.columns
+        and pd.to_numeric(df["volume"].astype(str).str.replace(",", ""), errors="coerce").fillna(0).gt(0).any()
+    )
 
     active_candidates: list[dict[str, Any]] = []
 
@@ -625,7 +690,7 @@ def rank_active_market_candidates(live_df: pd.DataFrame) -> list[dict[str, Any]]
         except ValueError:
             continue
 
-        if ycp <= 0 or vol <= 0:
+        if ycp <= 0 or (has_board_volume and vol <= 0):
             continue
 
         change_pct = ((ltp - ycp) / ycp) * 100.0

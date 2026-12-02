@@ -84,7 +84,7 @@ export function DashboardPage() {
   const [unsubError, setUnsubError] = useState<string | null>(null);
 
   const { data: picksData } = useTopPicks();
-  const picks = picksData?.picks || [];
+  const picks = (picksData?.picks || []).slice(0, 9);
 
   const runServerRecheck = useCallback(
     async (currentSession: BdappsSession, manualTrigger = false) => {
@@ -478,7 +478,7 @@ export function DashboardPage() {
                   <Activity className="w-4 h-4" />
                 </div>
                 <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                  আজকের Strong Bullish Setup পর্যবেক্ষণ শর্টকাট
+                  আজকের Top {toBanglaDigits(picks.length || 9)} VIP Strong Bullish Setup
                 </h2>
               </div>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md tabular-nums">
@@ -491,21 +491,23 @@ export function DashboardPage() {
 
             {picks.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {picks.slice(0, 6).map((pick) => {
+                {picks.slice(0, 9).map((pick, idx) => {
                   const totalVotes = pick.total_votes || 20;
                   const votePct = Math.min(100, Math.max(0, (pick.bull_votes / totalVotes) * 100));
                   const upsidePct =
                     pick.price > 0 ? ((pick.target_price - pick.price) / pick.price) * 100 : 0;
 
                   return (
-                    <Link
+                    <article
                       key={pick.symbol}
-                      to={`/analyzer?symbol=${encodeURIComponent(pick.symbol)}&exchange=${pick.exchange}&pick=buy`}
                       className="group flex flex-col justify-between border border-slate-200 hover:border-blue-600/60 bg-white hover:bg-slate-50/40 rounded-2xl p-4 shadow-2xs transition-all space-y-3.5"
                     >
                       {/* Card Header */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200 font-mono-num shrink-0">
+                            #{toBanglaDigits(idx + 1)}
+                          </span>
                           <span className="text-base font-extrabold text-slate-900 tracking-tight truncate">
                             {pick.symbol}
                           </span>
@@ -561,12 +563,23 @@ export function DashboardPage() {
                         </div>
                       </div>
 
-                      {/* Footer Link */}
-                      <div className="flex items-center justify-between pt-0.5 text-xs font-semibold text-blue-700 group-hover:text-blue-800">
-                        <span>বিস্তারিত বিশ্লেষণ দেখুন</span>
-                        <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                      {/* Footer Links */}
+                      <div className="flex items-center justify-between gap-2 pt-0.5 text-xs font-semibold">
+                        <Link
+                          to={`/market?symbol=${encodeURIComponent(pick.symbol)}&exchange=${pick.exchange}`}
+                          className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900"
+                        >
+                          <span>চার্ট দেখুন</span>
+                        </Link>
+                        <Link
+                          to={`/analyzer?symbol=${encodeURIComponent(pick.symbol)}&exchange=${pick.exchange}&pick=buy`}
+                          className="inline-flex items-center gap-1 text-blue-700 hover:text-blue-800"
+                        >
+                          <span>AI রিপোর্ট</span>
+                          <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                        </Link>
                       </div>
-                    </Link>
+                    </article>
                   );
                 })}
               </div>

@@ -335,6 +335,11 @@ export function MarketTerminalPage() {
             >
               {analysis ? analysis.signal : '—'}
             </div>
+            {analysis && (
+              <div className="text-[11px] font-semibold text-slate-600 mt-1 font-mono-num">
+                {toBanglaDigits(analysis.bull_votes)}/{toBanglaDigits(analysis.total_votes)} বুলিশ সূচক · কনফিডেন্স {analysis.confidence.toFixed(1)}%
+              </div>
+            )}
           </div>
           {isAiLocked && (
             <button

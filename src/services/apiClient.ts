@@ -125,31 +125,46 @@ function resolveRealTimeBullVotes(p: Partial<TopPick>, price: number, changePct:
 }
 
 /**
- * Strictly validates that every Buy Radar pick comes from verified real-time
- * XGBoost + technical consensus scoring (never forced Hold/Sideways or fake picks).
+ * Strictly validates that every VIP Buy Radar pick comes from verified real-time
+ * XGBoost + technical consensus scoring (never forced Hold/Neutral/Bearish/Sideways,
+ * never overbought RSI > 72 or downtrend RSI < 42, and strictly ordered strongest first up to 9).
  */
 function sanitizeVerifiedTopPicks(rawPicks: unknown): TopPick[] {
   if (!Array.isArray(rawPicks)) return [];
 
   const valid: TopPick[] = [];
+  const seenSymbols = new Set<string>();
+
   for (const item of rawPicks) {
     if (!item || typeof item !== 'object') continue;
     const p = item as Partial<TopPick>;
+    const sym = String(p.symbol || '').trim().toUpperCase();
+    if (!sym || seenSymbols.has(sym)) continue;
+
     const price = Number(p.price ?? 0);
+    const targetPrice = Number(p.target_price ?? 0);
     const changePct = Number(p.change_pct ?? 0);
     const signalCode = Number(p.signal_code ?? 1);
     const mlSignalCode = Number(p.ml_signal_code ?? signalCode);
     const isSideways = Boolean(p.is_sideways);
+    const confidence = Number(p.confidence ?? 0);
+    const rsi = Number(p.rsi ?? 50);
 
     if (
-      !p.symbol ||
       !Number.isFinite(price) ||
       price < 12.0 ||
+      !Number.isFinite(targetPrice) ||
+      targetPrice <= price ||
       !Number.isFinite(changePct) ||
       changePct <= 0 ||
       signalCode !== 2 ||
       mlSignalCode !== 2 ||
-      isSideways
+      isSideways ||
+      !Number.isFinite(confidence) ||
+      confidence < 55 ||
+      (p.rsi !== undefined && (!Number.isFinite(rsi) || rsi < 42 || rsi > 72)) ||
+      (p.volume !== undefined && Number(p.volume) <= 0) ||
+      (p.vol_ratio !== undefined && Number(p.vol_ratio) < 0.25)
     ) {
       continue;
     }
@@ -159,8 +174,9 @@ function sanitizeVerifiedTopPicks(rawPicks: unknown): TopPick[] {
       continue;
     }
 
+    seenSymbols.add(sym);
     valid.push({
-      symbol: String(p.symbol).trim().toUpperCase(),
+      symbol: sym,
       exchange: p.exchange === 'CSE' ? 'CSE' : 'DSE',
       price: Number(price.toFixed(2)),
       change_pct: Number(changePct.toFixed(2)),
@@ -169,18 +185,35 @@ function sanitizeVerifiedTopPicks(rawPicks: unknown): TopPick[] {
       signal_code: 2,
       ml_signal_code: 2,
       signal: STRONG_BUY_BADGE_BN,
-      confidence: Number(Number(p.confidence ?? 0).toFixed(2)),
+      confidence: Number(confidence.toFixed(2)),
       buy_score: Number(Number(p.buy_score ?? 0).toFixed(2)),
-      target_price: Number(Number(p.target_price ?? 0).toFixed(2)),
+      target_price: Number(targetPrice.toFixed(2)),
       stop_loss: Number(Number(p.stop_loss ?? 0).toFixed(2)),
-      rsi: Number(Number(p.rsi ?? 0).toFixed(1)),
+      rsi: Number(rsi.toFixed(1)),
       bull_votes: bullVotes,
       total_votes: 20,
       is_sideways: false,
     });
   }
 
-  return valid.slice(0, 6);
+  const riskReward = (item: TopPick) => {
+    const up = Math.max(0, (item.target_price - item.price) / Math.max(item.price, 0.01));
+    const down = Math.max(0.005, (item.price - item.stop_loss) / Math.max(item.price, 0.01));
+    return up / down;
+  };
+
+  valid.sort((a, b) => {
+    if (b.bull_votes !== a.bull_votes) return b.bull_votes - a.bull_votes;
+    const confA = Math.round(a.confidence * 10);
+    const confB = Math.round(b.confidence * 10);
+    if (confB !== confA) return confB - confA;
+    const rrDiff = Math.round(riskReward(b) * 100) - Math.round(riskReward(a) * 100);
+    if (rrDiff !== 0) return rrDiff;
+    if (b.confidence !== a.confidence) return b.confidence - a.confidence;
+    return b.buy_score - a.buy_score;
+  });
+
+  return valid.slice(0, 9);
 }
 
 export const MARKET_LIVE_CACHE_KEY = 'ms_market_live_cache_v2';
@@ -391,8 +424,13 @@ async function loadLockedDailySnapshot(): Promise<{
   generated_at_bst: string;
   picks: TopPick[];
 } | null> {
+  const lockedDate = getLockedTradingDateBst();
   const marketSnap = await loadMarketSnapshot();
-  if (marketSnap && marketSnap.picks.length > 0) {
+  if (
+    marketSnap &&
+    marketSnap.picks.length > 0 &&
+    String(marketSnap.trading_date || '').slice(0, 10) >= lockedDate
+  ) {
     return {
       generated_at_bst: marketSnap.generated_at_bst,
       picks: marketSnap.picks,
@@ -408,6 +446,10 @@ async function loadLockedDailySnapshot(): Promise<{
     if (!res.ok) return null;
     const json = await res.json();
     if (!json || Number(json.schema_version) < 2 || !json.generated_at_bst) {
+      return null;
+    }
+    const cycleDate = String(json.cycle_date || '').slice(0, 10);
+    if (!cycleDate || cycleDate < lockedDate) {
       return null;
     }
     const verified = sanitizeVerifiedTopPicks(json.picks);
@@ -556,7 +598,7 @@ export async function fetchMarketLive(): Promise<MarketLiveTicker> {
   };
 }
 
-export const TOP_PICKS_CACHE_KEY = 'ms_top_picks_cache_v2';
+export const TOP_PICKS_CACHE_KEY = 'ms_top_picks_cache_v3';
 
 export function readCachedTopPicks(): TopPicksResponse | null {
   try {
@@ -588,25 +630,27 @@ export function saveCachedTopPicks(payload: TopPicksResponse): void {
 
 export async function fetchLiveTopPicksFromApi(timeoutMs = API_TIMEOUT_MS): Promise<TopPicksResponse | null> {
   const session = getBDMarketSession();
-  try {
-    const res = await fetchFromApiWithFallback('/api/top-picks', {}, timeoutMs);
-    if (!res.ok) return null;
-    const data = await res.json();
-    const verified = sanitizeVerifiedTopPicks(data?.picks);
-    if (verified.length > 0) {
-      const result: TopPicksResponse = {
-        generated_at_bst: String(
-          data?.generated_at_bst || data?.session?.bd_time || session.bd_time
-        ),
-        source: 'live_api',
-        live_unavailable: false,
-        picks: verified,
-      };
-      saveCachedTopPicks(result);
-      return result;
+  for (const endpoint of ['/api/daily-picks', '/api/market-snapshot', '/api/top-picks']) {
+    try {
+      const res = await fetchFromApiWithFallback(endpoint, {}, timeoutMs);
+      if (!res.ok) continue;
+      const data = await res.json();
+      const verified = sanitizeVerifiedTopPicks(data?.picks);
+      if (verified.length > 0) {
+        const result: TopPicksResponse = {
+          generated_at_bst: String(
+            data?.generated_at_bst || data?.session?.bd_time || session.bd_time
+          ),
+          source: 'live_api',
+          live_unavailable: false,
+          picks: verified,
+        };
+        saveCachedTopPicks(result);
+        return result;
+      }
+    } catch {
+      // Cold-start or transient network timeout; try next endpoint
     }
-  } catch {
-    // Cold-start or transient network timeout
   }
   return null;
 }
@@ -614,15 +658,15 @@ export async function fetchLiveTopPicksFromApi(timeoutMs = API_TIMEOUT_MS): Prom
 export async function fetchTopPicks(preferLive = false): Promise<TopPicksResponse> {
   const session = getBDMarketSession();
 
-  // When explicitly forcing a live refresh (e.g. clicking Refresh), hit always-awake Render first
-  if (preferLive) {
+  // When explicitly forcing a live refresh or during live hours, fetch directly from synchronized backend
+  if (preferLive || session.is_live) {
     const liveResult = await fetchLiveTopPicksFromApi(20_000);
     if (liveResult) {
       return liveResult;
     }
   }
 
-  // 1. Instant (~10ms) edge snapshot from /assets/market_snapshot.json (or daily_picks.json)
+  // 1. Instant (~10ms) fresh edge snapshot from /assets/market_snapshot.json (or daily_picks.json)
   const snapshot = await loadLockedDailySnapshot();
   if (snapshot && snapshot.picks.length > 0) {
     const out: TopPicksResponse = {
@@ -635,16 +679,16 @@ export async function fetchTopPicks(preferLive = false): Promise<TopPicksRespons
     return out;
   }
 
-  // 2. Fallback to latest verified localStorage cache from an earlier live Render response
-  const localCached = readCachedTopPicks();
-  if (localCached && localCached.picks.length > 0) {
-    return localCached;
-  }
-
-  // 3. Fallback to live Render API if neither edge snapshot nor localStorage had picks
+  // 2. Synchronized live Render backend (/api/daily-picks -> /api/market-snapshot -> /api/top-picks)
   const liveResult = await fetchLiveTopPicksFromApi(20_000);
   if (liveResult) {
     return liveResult;
+  }
+
+  // 3. Last-resort fallback to verified localStorage cache if backend is temporarily unreachable
+  const localCached = readCachedTopPicks();
+  if (localCached && localCached.picks.length > 0) {
+    return localCached;
   }
 
   return {

@@ -5,11 +5,11 @@ as the single source of truth.
 
 Outputs written atomically to public/assets/ for 0ms Vercel CDN edge hydration:
   1. public/assets/market_snapshot.json  — real closing DSEX/DS30 indices, market status,
-                                           and Top 6 genuine Strong Bullish Setups
+                                           and Top 9 genuine Strong Bullish Setups
   2. public/assets/ml_analysis_cache.json — pre-computed full ML analysis payloads
                                             (indicators, 20 votes, targets/stop-loss,
                                             chart history, Bangla summary) for active DSE & CSE stocks
-  3. public/assets/daily_picks.json      — backwards-compatible top 6 picks snapshot
+  3. public/assets/daily_picks.json      — backwards-compatible Top 9 picks snapshot
 """
 
 from __future__ import annotations
@@ -44,12 +44,15 @@ try:
     from quant_engine import (  # noqa: E402
         MIN_STRONG_BUY_PRICE,
         MIN_STRONG_BUY_VOTES,
+        TOP_PICKS_LIMIT,
         analyze_ohlcv_dataframe,
         build_manual_ohlcv_frame,
+        build_top_pick_entry,
         compute_real_buy_score,
         get_bd_market_session,
         get_bst_now,
         get_locked_trading_date,
+        is_genuine_strong_bullish,
         rank_active_market_candidates,
         select_genuine_top_picks,
     )
@@ -491,32 +494,126 @@ def fetch_cse_closing_board() -> dict[str, dict[str, Any]]:
     return board
 
 
-def fetch_dse_company_ssr_quote(symbol: str) -> dict[str, Any] | None:
-    """Fetches real latest closing OHLCV quote from https://www.dsebd.org/company/{SYMBOL}."""
-    html = _http_get_text(f"https://www.dsebd.org/company/{quote(symbol, safe='')}", timeout=6.0)
+def fetch_dse_live_json_board() -> dict[str, dict[str, Any]]:
+    """Fetches full DSE OHLCV+Volume board from https://dse.com.bd/api/live/prices."""
+    text = _http_get_text("https://dse.com.bd/api/live/prices", timeout=10.0)
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+    except Exception:
+        return {}
+    cols = data.get("cols") if isinstance(data, dict) else None
+    rows = data.get("rows") if isinstance(data, dict) else None
+    if not isinstance(cols, list) or not isinstance(rows, list) or not rows:
+        return {}
+    board: dict[str, dict[str, Any]] = {}
+    for values in rows:
+        if not isinstance(values, list):
+            continue
+        rec = dict(zip(cols, values))
+        b = str(rec.get("board") or "").strip().upper()
+        if b and b != "PUBLIC":
+            continue
+        sym = str(rec.get("code") or "").strip().upper()
+        if not SYMBOL_REGEX.match(sym):
+            continue
+        ltp = _parse_float(rec.get("ltp"))
+        close_p = _parse_float(rec.get("close"))
+        ycp = _parse_float(rec.get("ycp"))
+        price = close_p if close_p > 0 else (ltp if ltp > 0 else ycp)
+        if price <= 0:
+            continue
+        ycp_val = ycp if ycp > 0 else price
+        open_p = _parse_float(rec.get("open")) or ycp_val
+        high_p = _parse_float(rec.get("high")) or max(open_p, price)
+        low_p = _parse_float(rec.get("low")) or min(open_p, price)
+        vol = _parse_float(rec.get("volume"))
+        board[sym] = {
+            "open": open_p,
+            "high": max(high_p, open_p, price),
+            "low": min(low_p, open_p, price) if low_p > 0 else min(open_p, price),
+            "close": price,
+            "ycp": ycp_val,
+            "volume": vol,
+            "value": _parse_float(rec.get("value")),
+        }
+    return board
+
+
+def fetch_dse_company_ssr_data(symbol: str) -> tuple[dict[str, Any] | None, pd.DataFrame | None]:
+    """
+    Fetches BOTH real latest closing OHLCV quote AND embedded 260-day historical
+    OHLCV series from https://www.dsebd.org/company/{SYMBOL} (matching backend/main.py).
+    """
+    html = _http_get_text(f"https://www.dsebd.org/company/{quote(symbol, safe='')}", timeout=8.0)
     if not html:
-        return None
+        return None, None
     unesc = html.replace('\\"', '"')
+
+    hist_df: pd.DataFrame | None = None
+    if pd is not None:
+        bar_matches = re.findall(
+            r'\{"t":"[^"]*","date":"(\d{4}-\d{2}-\d{2})","price":([0-9.]+),"open":([0-9.]+),"high":([0-9.]+),"low":([0-9.]+),"trades":[0-9.]+,"volume":([0-9.]+)',
+            unesc,
+        )
+        if bar_matches:
+            hist_rows = [
+                {
+                    "date": d_str,
+                    "open": _parse_float(o_s),
+                    "high": _parse_float(h_s),
+                    "low": _parse_float(l_s),
+                    "close": _parse_float(p_s),
+                    "volume": _parse_float(v_s),
+                }
+                for d_str, p_s, o_s, h_s, l_s, v_s in bar_matches
+            ]
+            cand_df = pd.DataFrame(hist_rows)
+            cand_df = cand_df[cand_df["close"] > 0].sort_values("date").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
+            if len(cand_df) > 0:
+                hist_df = cand_df
+
+    sq_dict: dict[str, Any] = {}
+    sq_match = re.search(r'"sessionQuote"\s*:\s*(\{[^}]+\})', unesc)
+    if sq_match:
+        try:
+            parsed_sq = json.loads(sq_match.group(1))
+            if isinstance(parsed_sq, dict):
+                sq_dict = parsed_sq
+        except Exception:
+            sq_dict = {}
 
     def _num(pat: str) -> float:
         m = re.search(pat, unesc)
         return _parse_float(m.group(1)) if m else 0.0
 
-    last_price = _num(r'"lastPrice"\s*:\s*"?([0-9.,]+)"?')
-    close_p = _num(r'"close"\s*:\s*"?([0-9.,]+)"?\s*,\s*"trades"') or _num(r'"close"\s*:\s*"?([0-9.,]+)"?')
-    prev_close = _num(r'"prevClose"\s*:\s*"?([0-9.,]+)"?')
-    open_p = _num(r'"open"\s*:\s*"?([0-9.,]+)"?\s*,\s*"high"') or _num(r'"open"\s*:\s*"?([0-9.,]+)"?')
-    high_p = _num(r'"open"\s*:\s*"?[0-9.,]+"?\s*,\s*"high"\s*:\s*"?([0-9.,]+)"?') or _num(r'"high"\s*:\s*"?([0-9.,]+)"?')
-    low_p = _num(r'"high"\s*:\s*"?[0-9.,]+"?\s*,\s*"low"\s*:\s*"?([0-9.,]+)"?') or _num(r'"low"\s*:\s*"?([0-9.,]+)"?')
-    vol = _num(r'"volume"\s*:\s*"?([0-9.,]+)"?\s*,\s*"trades"') or _num(r'"volume"\s*:\s*"?([0-9.,]+)"?')
+    if sq_dict:
+        last_price = _parse_float(sq_dict.get("lastPrice"))
+        close_p = _parse_float(sq_dict.get("close"))
+        prev_close = _parse_float(sq_dict.get("prevClose")) or _parse_float(sq_dict.get("adjustedOpen"))
+        open_p = _parse_float(sq_dict.get("open"))
+        high_p = _parse_float(sq_dict.get("high"))
+        low_p = _parse_float(sq_dict.get("low"))
+        vol = _parse_float(sq_dict.get("volume"))
+    else:
+        last_price = _num(r'"lastPrice"\s*:\s*"?([0-9.,]+)"?')
+        close_p = _num(r'"close"\s*:\s*"?([0-9.,]+)"?\s*,\s*"trades"') or _num(r'"close"\s*:\s*"?([0-9.,]+)"?')
+        prev_close = _num(r'"prevClose"\s*:\s*"?([0-9.,]+)"?')
+        open_p = _num(r'"open"\s*:\s*"?([0-9.,]+)"?\s*,\s*"high"') or _num(r'"open"\s*:\s*"?([0-9.,]+)"?')
+        high_p = _num(r'"open"\s*:\s*"?[0-9.,]+"?\s*,\s*"high"\s*:\s*"?([0-9.,]+)"?') or _num(r'"high"\s*:\s*"?([0-9.,]+)"?')
+        low_p = _num(r'"high"\s*:\s*"?[0-9.,]+"?\s*,\s*"low"\s*:\s*"?([0-9.,]+)"?') or _num(r'"low"\s*:\s*"?([0-9.,]+)"?')
+        vol = _num(r'"volume"\s*:\s*"?([0-9.,]+)"?\s*,\s*"trades"') or _num(r'"volume"\s*:\s*"?([0-9.,]+)"?')
 
     final_close = last_price if last_price > 0 else (close_p if close_p > 0 else prev_close)
+    if final_close <= 0 and hist_df is not None and len(hist_df) > 0:
+        final_close = float(hist_df.iloc[-1]["close"])
     if final_close <= 0:
-        return None
+        return None, hist_df
 
     ycp = prev_close if prev_close > 0 else (open_p if open_p > 0 else final_close)
     final_open = open_p if open_p > 0 else ycp
-    return {
+    quote_dict = {
         "open": final_open,
         "high": max(high_p, final_open, final_close),
         "low": min(low_p, final_open, final_close) if low_p > 0 else min(final_open, final_close),
@@ -524,6 +621,13 @@ def fetch_dse_company_ssr_quote(symbol: str) -> dict[str, Any] | None:
         "ycp": ycp,
         "volume": vol,
     }
+    return quote_dict, hist_df
+
+
+def fetch_dse_company_ssr_quote(symbol: str) -> dict[str, Any] | None:
+    """Fetches real latest closing OHLCV quote from https://www.dsebd.org/company/{SYMBOL}."""
+    q, _hist = fetch_dse_company_ssr_data(symbol)
+    return q
 
 
 def _analyze_single_symbol(
@@ -534,19 +638,32 @@ def _analyze_single_symbol(
     trading_date: str,
 ) -> tuple[str, dict[str, Any] | None, bool]:
     """
-    Runs real 17-feature XGBoost + 20-indicator analysis for a single DSE symbol.
+    Runs real 17-feature XGBoost + 20-indicator analysis for a single DSE symbol
+    using the exact same 260D SSR + bdshare OHLCV pipeline as backend/main.py.
     Returns (symbol, full_analysis_or_none, has_90d_history).
     """
     hist_df: pd.DataFrame | None = None
     has_90d = False
     quote = board_map.get(symbol)
-    try:
-        raw_df = get_basic_historical_data(start_date, end_date, symbol, retry_count=2)
-        if raw_df is not None and len(raw_df) >= 15:
-            hist_df = raw_df.reset_index()
-            has_90d = True
-    except Exception:
-        hist_df = None
+
+    # 1. Primary: DSE SSR company page (returns BOTH real quote AND 260D historical OHLCV bars)
+    ssr_quote, ssr_hist = fetch_dse_company_ssr_data(symbol)
+    if ssr_hist is not None and len(ssr_hist) >= 15:
+        hist_df = ssr_hist
+        has_90d = True
+    if ssr_quote and ssr_quote.get("close", 0) > 0:
+        if not quote or (quote.get("volume", 0) <= 0 and ssr_quote.get("volume", 0) > 0):
+            quote = ssr_quote
+
+    # 2. Secondary: bdshare historical OHLCV if SSR page lacked multi-session bars
+    if hist_df is None:
+        try:
+            raw_df = get_basic_historical_data(start_date, end_date, symbol, retry_count=2)
+            if raw_df is not None and len(raw_df) >= 15:
+                hist_df = raw_df.reset_index()
+                has_90d = True
+        except Exception:
+            hist_df = None
 
     if hist_df is not None and quote and quote["close"] > 0:
         # Sort ascending and deduplicate by date first (bdshare returns newest-first)
@@ -589,8 +706,6 @@ def _analyze_single_symbol(
 
     if hist_df is None:
         if not quote or quote["close"] <= 0:
-            quote = fetch_dse_company_ssr_quote(symbol)
-        if not quote or quote["close"] <= 0:
             return symbol, None, False
         hist_df = build_manual_ohlcv_frame(
             open_price=quote["open"],
@@ -602,7 +717,7 @@ def _analyze_single_symbol(
         )
 
     source_label = (
-        "Post-Market 90D Closing OHLCV (XGBoost + 20 Indicators)"
+        "Official DSE 260D Historical OHLCV + Closing Feed"
         if has_90d
         else "Official DSE Closing Feed (XGBoost + 20 Indicators)"
     )
@@ -673,23 +788,42 @@ def build_post_market_snapshots() -> int:
                 "volume": vol,
             }
 
+    if len(board_map) < 300 or all(v.get("volume", 0) <= 0 for v in board_map.values()):
+        live_json_dse = fetch_dse_live_json_board()
+        for sym, row_q in live_json_dse.items():
+            if sym not in board_map or (board_map[sym].get("volume", 0) <= 0 and row_q.get("volume", 0) > 0):
+                board_map[sym] = row_q
+
     if len(board_map) < 300:
         legacy_dse = fetch_dse_legacy_board()
         for sym, row_q in legacy_dse.items():
             if sym not in board_map or (board_map[sym].get("volume", 0) <= 0 and row_q.get("volume", 0) > 0):
                 board_map[sym] = row_q
 
-    if (live_df is None or len(live_df) == 0) and home_board_df is not None:
+    if (live_df is None or len(live_df) == 0) and board_map:
+        live_df = pd.DataFrame([
+            {
+                "symbol": sym,
+                "ltp": q["close"],
+                "high": q["high"],
+                "low": q["low"],
+                "close": q["close"],
+                "ycp": q["ycp"],
+                "value": q.get("value", 0.0),
+                "volume": q["volume"],
+            }
+            for sym, q in board_map.items()
+        ])
+    elif (live_df is None or len(live_df) == 0) and home_board_df is not None:
         live_df = home_board_df
 
     # 3. Run 17-feature XGBoost + 20-indicator engine across 100% of ALL DSE board symbols (no cap)
     shortlist = rank_active_market_candidates(live_df) if live_df is not None else []
-    low_cands = [c["symbol"] for c in shortlist if MIN_STRONG_BUY_PRICE <= c["price"] < 100.0][:30]
-    high_cands = [c["symbol"] for c in shortlist if c["price"] >= 100.0][:30]
+    priority_cands = [c["symbol"] for c in shortlist[:80]]
 
     target_symbols: list[str] = []
     seen_targets: set[str] = set()
-    for sym in [*low_cands, *high_cands, *sorted(board_map.keys()), *CORE_CACHE_SYMBOLS]:
+    for sym in [*priority_cands, *sorted(board_map.keys()), *CORE_CACHE_SYMBOLS]:
         clean = sym.strip().upper()
         if clean and clean not in seen_targets:
             seen_targets.add(clean)
@@ -721,35 +855,8 @@ def build_post_market_snapshots() -> int:
             full_with_session = {**full, "session": session}
             analyses_cache[f"DSE:{sym}"] = full_with_session
 
-            if (
-                has_90d
-                and full["signal_code"] == 2
-                and full["ml_signal_code"] == 2
-                and full["bull_votes"] >= MIN_STRONG_BUY_VOTES
-                and not full["is_sideways"]
-                and full["current_price"] >= MIN_STRONG_BUY_PRICE
-                and full["change_pct"] > 0.0
-                and full["volume"] > 0
-            ):
-                verified_strong_buys.append({
-                    "symbol": full["symbol"],
-                    "exchange": "DSE",
-                    "price": full["current_price"],
-                    "change_pct": full["change_pct"],
-                    "volume": full["volume"],
-                    "vol_ratio": full["vol_ratio"],
-                    "signal_code": full["signal_code"],
-                    "ml_signal_code": full["ml_signal_code"],
-                    "signal": full["signal"],
-                    "confidence": full["confidence"],
-                    "buy_score": compute_real_buy_score(full),
-                    "target_price": full["target_price"],
-                    "stop_loss": full["stop_loss"],
-                    "rsi": full["rsi"],
-                    "bull_votes": full["bull_votes"],
-                    "total_votes": full["total_votes"],
-                    "is_sideways": full["is_sideways"],
-                })
+            if has_90d and is_genuine_strong_bullish(full):
+                verified_strong_buys.append(build_top_pick_entry(full, exchange="DSE"))
 
     # 4. Run 17-feature XGBoost + 20-indicator engine across 100% of ALL CSE symbols
     #    with automatic DSE parity cross-sync whenever CSE has no fresh trade (vol <= 0 or missing)
@@ -805,7 +912,7 @@ def build_post_market_snapshots() -> int:
         except Exception as exc:
             print(f"[CSE] Skipping {sym}: {exc}")
 
-    picks = select_genuine_top_picks(verified_strong_buys)
+    picks = select_genuine_top_picks(verified_strong_buys, limit=TOP_PICKS_LIMIT)
 
     # Only preserve previous snapshot if the exchange scan suffered a complete outage (0 analyses)
     if not picks and not analyses_cache and DAILY_PICKS_PATH.exists():
@@ -813,7 +920,10 @@ def build_post_market_snapshots() -> int:
             existing = json.loads(DAILY_PICKS_PATH.read_text(encoding="utf-8"))
             existing_picks = existing.get("picks") if isinstance(existing, dict) else None
             if isinstance(existing_picks, list) and existing_picks:
-                picks = [p for p in existing_picks if isinstance(p, dict)][:6]
+                picks = select_genuine_top_picks(
+                    [p for p in existing_picks if isinstance(p, dict)],
+                    limit=TOP_PICKS_LIMIT,
+                )
         except Exception:
             pass
 
@@ -837,9 +947,9 @@ def build_post_market_snapshots() -> int:
         except Exception:
             pass
 
-    # 5. Write market_snapshot.json (instant 0ms DSEX, DS30, market status & Top 6 picks)
+    # 5. Write market_snapshot.json (instant 0ms DSEX, DS30, market status & Top 9 picks)
     market_snapshot = {
-        "schema_version": 2,
+        "schema_version": 3,
         "generated_at_bst": generated_at_bst,
         "trading_date": trading_date,
         "market_status": "live" if session["is_live"] else "closing",
@@ -853,7 +963,7 @@ def build_post_market_snapshots() -> int:
     # 6. Write compact ml_analysis_cache.json (100% DSE/CSE pre-computed ML analyses, lightweight for Vercel CDN)
     if analyses_cache:
         ml_cache_payload = {
-            "schema_version": 2,
+            "schema_version": 3,
             "generated_at_bst": generated_at_bst,
             "trading_date": trading_date,
             "count": len(analyses_cache),
@@ -865,7 +975,7 @@ def build_post_market_snapshots() -> int:
     # 7. Keep daily_picks.json synchronized for backwards compatibility
     if picks:
         daily_payload = {
-            "schema_version": 2,
+            "schema_version": 3,
             "generated_at_bst": generated_at_bst,
             "cycle_date": trading_date,
             "picks": picks,
@@ -981,11 +1091,11 @@ def build_remote_render_ml_snapshots() -> int:
             indices["ds30"] = str(live_idx["ds30"])
     print(f"Indices synced: DSEX={indices.get('dsex') or 'N/A'}, DS30={indices.get('ds30') or 'N/A'}")
 
-    # 2. Fetch verified Top Bullish Setups from live Render /api/top-picks
+    # 2. Fetch verified Top 9 Bullish Setups from live Render /api/daily-picks
     picks: list[dict[str, Any]] = []
-    top_picks_resp = _fetch_remote_json(f"{RENDER_API_BASE}/api/top-picks", timeout=25.0)
+    top_picks_resp = _fetch_remote_json(f"{RENDER_API_BASE}/api/daily-picks", timeout=25.0)
     if isinstance(top_picks_resp, dict) and isinstance(top_picks_resp.get("picks"), list):
-        picks = [p for p in top_picks_resp["picks"] if isinstance(p, dict) and p.get("symbol")]
+        picks = [p for p in top_picks_resp["picks"] if isinstance(p, dict) and p.get("symbol")][:9]
 
     # Preserve existing verified closing indices & fields if upstream omitted any index field
     if MARKET_SNAPSHOT_PATH.exists():
@@ -1042,18 +1152,18 @@ def build_remote_render_ml_snapshots() -> int:
                 analyses_cache[f"DSE:{sym}"] = payload
                 analyses_cache[f"CSE:{sym}"] = {**payload, "exchange": "CSE"}
 
-    # Only preserve previous snapshot if both /api/top-picks and full market scan failed
+    # Only preserve previous snapshot if both /api/daily-picks and full market scan failed
     if not picks and not analyses_cache and DAILY_PICKS_PATH.exists():
         try:
             existing = json.loads(DAILY_PICKS_PATH.read_text(encoding="utf-8"))
             existing_picks = existing.get("picks") if isinstance(existing, dict) else None
             if isinstance(existing_picks, list) and existing_picks:
-                picks = [p for p in existing_picks if isinstance(p, dict)][:6]
+                picks = [p for p in existing_picks if isinstance(p, dict)][:9]
         except Exception:
             pass
 
     market_snapshot = {
-        "schema_version": 2,
+        "schema_version": 3,
         "generated_at_bst": generated_at_bst,
         "trading_date": trading_date,
         "market_status": "live" if session["is_live"] else "closing",
@@ -1066,7 +1176,7 @@ def build_remote_render_ml_snapshots() -> int:
 
     if analyses_cache:
         ml_cache_payload = {
-            "schema_version": 2,
+            "schema_version": 3,
             "generated_at_bst": generated_at_bst,
             "trading_date": trading_date,
             "count": len(analyses_cache),
@@ -1077,7 +1187,7 @@ def build_remote_render_ml_snapshots() -> int:
 
     if picks:
         daily_payload = {
-            "schema_version": 2,
+            "schema_version": 3,
             "generated_at_bst": generated_at_bst,
             "cycle_date": trading_date,
             "picks": picks,

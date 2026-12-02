@@ -70,19 +70,12 @@ export function useTopPicks() {
     retryDelay: 1_500,
   });
 
-  // Simultaneously upgrade Top 6 Setups from always-awake Render /api/top-picks
+  // Simultaneously upgrade Top 9 Setups from synchronized backend /api/daily-picks
   useEffect(() => {
     let active = true;
     void fetchLiveTopPicksFromApi(20_000).then((liveResult) => {
       if (active && liveResult && liveResult.picks.length > 0) {
-        if (session.is_live || liveResult.picks.length >= 6) {
-          queryClient.setQueryData(queryKey, liveResult);
-        } else {
-          const existing = queryClient.getQueryData<{ picks?: unknown[] }>(queryKey);
-          if (!existing?.picks || existing.picks.length === 0) {
-            queryClient.setQueryData(queryKey, liveResult);
-          }
-        }
+        queryClient.setQueryData(queryKey, liveResult);
       }
     });
     return () => {
@@ -183,10 +176,15 @@ export function useMarketTerminalHistory(
 ) {
   const cleanSym = symbol.trim().toUpperCase();
   const session = getBDMarketSession();
+  const queryClient = useQueryClient();
 
   return useQuery({
     queryKey: ['market-history', exchange, cleanSym],
     queryFn: () => fetchMarketTerminalHistory(cleanSym, exchange),
+    placeholderData: () => {
+      const existing = queryClient.getQueryData<StockAnalysis>(['stock-analysis', exchange, cleanSym]);
+      return existing && existing.chart_history.length >= 15 ? existing : undefined;
+    },
     enabled: enabled && cleanSym.length > 0,
     staleTime: session.is_live ? 60_000 : 180_000,
     refetchInterval: session.is_live && is1mActive ? 60_000 : false,

@@ -10,7 +10,7 @@ import type {
 
 export const STRONG_BUY_BADGE_BN =
   'AI টেকনিক্যাল সিগন্যাল: Strong Bullish Setup (গবেষণামূলক পর্যবেক্ষণ)';
-export const MIN_STRONG_BUY_VOTES = 15;
+export const MIN_STRONG_BUY_VOTES = 14;
 
 const BANGLA_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
 

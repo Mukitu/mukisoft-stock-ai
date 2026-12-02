@@ -58,13 +58,16 @@ try:
     from backend.quant_engine import (
         MIN_STRONG_BUY_PRICE,
         MIN_STRONG_BUY_VOTES,
+        TOP_PICKS_LIMIT,
         analyze_ohlcv_dataframe,
         build_manual_ohlcv_frame,
+        build_top_pick_entry,
         compute_real_buy_score,
         get_bd_market_session,
         get_bst_now,
         get_locked_trading_date,
         get_market_cycle_key,
+        is_genuine_strong_bullish,
         rank_active_market_candidates,
         select_genuine_top_picks,
     )
@@ -82,13 +85,16 @@ except ImportError:
     from quant_engine import (
         MIN_STRONG_BUY_PRICE,
         MIN_STRONG_BUY_VOTES,
+        TOP_PICKS_LIMIT,
         analyze_ohlcv_dataframe,
         build_manual_ohlcv_frame,
+        build_top_pick_entry,
         compute_real_buy_score,
         get_bd_market_session,
         get_bst_now,
         get_locked_trading_date,
         get_market_cycle_key,
+        is_genuine_strong_bullish,
         rank_active_market_candidates,
         select_genuine_top_picks,
     )
@@ -321,15 +327,27 @@ def _invalidate_analysis_ttl_cache() -> int:
 
 
 def load_persistent_picks(cycle_key: str) -> dict[str, Any] | None:
-    if _DAILY_PICKS_MEMORY["date_key"] == cycle_key and _DAILY_PICKS_MEMORY["data"]:
-        return _DAILY_PICKS_MEMORY["data"]
+    mem_data = _DAILY_PICKS_MEMORY.get("data")
+    if (
+        _DAILY_PICKS_MEMORY["date_key"] == cycle_key
+        and isinstance(mem_data, dict)
+        and int(mem_data.get("schema_version") or 0) >= 3
+        and mem_data.get("picks")
+    ):
+        return mem_data
     try:
         if DAILY_CACHE_FILE.exists():
             saved = json.loads(DAILY_CACHE_FILE.read_text(encoding="utf-8"))
-            if saved.get("date_key") == cycle_key and saved.get("data"):
+            saved_data = saved.get("data") if isinstance(saved, dict) else None
+            if (
+                saved.get("date_key") == cycle_key
+                and isinstance(saved_data, dict)
+                and int(saved_data.get("schema_version") or 0) >= 3
+                and saved_data.get("picks")
+            ):
                 _DAILY_PICKS_MEMORY["date_key"] = cycle_key
-                _DAILY_PICKS_MEMORY["data"] = saved["data"]
-                return saved["data"]
+                _DAILY_PICKS_MEMORY["data"] = saved_data
+                return saved_data
     except Exception as exc:
         logger.warning("Failed reading daily picks cache: %s", exc)
     return None
@@ -1273,14 +1291,16 @@ def _seed_cache_from_edge_ml_snapshot() -> None:
     except Exception as exc:
         logger.debug("Failed seeding startup caches from ml_analysis_cache.json: %s", exc)
 
-    # Also seed Home Page Top Picks from public/assets/daily_picks.json so picks always resolve
-    picks_file = BASE_DIR.parent / "public" / "assets" / "daily_picks.json"
-    if picks_file.exists():
+    # Also seed Home Page Top Picks from public/assets/market_snapshot.json / daily_picks.json so picks always resolve
+    for snap_name in ("market_snapshot.json", "daily_picks.json"):
+        picks_file = BASE_DIR.parent / "public" / "assets" / snap_name
+        if not picks_file.exists():
+            continue
         try:
             snap = json.loads(picks_file.read_text(encoding="utf-8"))
             picks = snap.get("picks") if isinstance(snap, dict) else None
-            if isinstance(picks, list):
-                today_iso = str(snap.get("cycle_date") or get_locked_trading_date().isoformat())[:10]
+            if isinstance(picks, list) and picks:
+                today_iso = str(snap.get("trading_date") or snap.get("cycle_date") or get_locked_trading_date().isoformat())[:10]
                 with _WARM_LOOKUP_LOCK:
                     for item in picks:
                         if not isinstance(item, dict):
@@ -1305,7 +1325,7 @@ def _seed_cache_from_edge_ml_snapshot() -> None:
                                 "is_locked_cycle": True,
                             }
         except Exception as exc:
-            logger.debug("Failed seeding startup picks from daily_picks.json: %s", exc)
+            logger.debug("Failed seeding startup picks from %s: %s", snap_name, exc)
 
 
 _EDGE_FALLBACK_MEM: dict[str, Any] = {"loaded": False, "analyses": {}, "trading_date": "", "picks": {}}
@@ -2583,7 +2603,12 @@ async def fetch_dynamic_ohlcv_for_symbol(
     return df, source_label
 
 
-async def fetch_and_analyze_stock(symbol: str, exchange: str) -> dict[str, Any] | None:
+async def fetch_and_analyze_stock(
+    symbol: str,
+    exchange: str,
+    *,
+    skip_llm: bool = False,
+) -> dict[str, Any] | None:
     session = get_bd_market_session()
     cache_key = f"analyze:{exchange}:{symbol}"
     cached = cache_get(cache_key)
@@ -2614,7 +2639,7 @@ async def fetch_and_analyze_stock(symbol: str, exchange: str) -> dict[str, Any] 
         if merged_df is not None and len(merged_df) > 0:
             df = merged_df
     result = analyze_ohlcv_dataframe(symbol, exchange, df, source_label=source_label)
-    if AI_API_KEY:
+    if AI_API_KEY and not skip_llm:
         try:
             result["ai_analysis_bn"] = await asyncio.wait_for(
                 generate_humanized_advice(result, source_label),
@@ -2628,7 +2653,8 @@ async def fetch_and_analyze_stock(symbol: str, exchange: str) -> dict[str, Any] 
     result["is_stale"] = is_stale
     result["intraday_history"] = _get_intraday_ticks(exchange, symbol)
     cache_entry = {**result, "_cached_ts": time.time()}
-    cache_set(cache_key, cache_entry, ttl_seconds=(60 if is_stale else (180 if session["is_live"] else 600)))
+    cache_ttl = 60 if is_stale else (180 if session["is_live"] else 3600)
+    cache_set(cache_key, cache_entry, ttl_seconds=cache_ttl)
     return result
 
 
@@ -2636,49 +2662,50 @@ async def _verify_candidate_90d(
     cand: dict[str, Any],
     sem: asyncio.Semaphore,
 ) -> dict[str, Any] | None:
+    """
+    Runs the exact same fetch_and_analyze_stock() + analyze_ohlcv_dataframe() pipeline
+    used by /api/analyze and /api/market-history so VIP Top 9 cards and reports are 100% identical.
+    """
     async with sem:
         try:
-            fetched = await asyncio.wait_for(
-                fetch_dynamic_ohlcv_for_symbol(cand["symbol"], "DSE"),
-                timeout=UPSTREAM_HTTP_TIMEOUT,
+            full = await asyncio.wait_for(
+                fetch_and_analyze_stock(cand["symbol"], "DSE", skip_llm=True),
+                timeout=max(UPSTREAM_HTTP_TIMEOUT + 2.0, 6.0),
             )
         except Exception:
             return None
-        if fetched is None:
+        if not full:
             return None
-        hist_df, _src = fetched
-        if len(hist_df) < 10:
+        if len(full.get("chart_history") or []) < 15:
             return None
-        full = analyze_ohlcv_dataframe(cand["symbol"], "DSE", hist_df, "90D Real-Time Verified Strong Buy")
-        if (
-            full["signal_code"] == 2
-            and full["ml_signal_code"] == 2
-            and full["bull_votes"] >= MIN_STRONG_BUY_VOTES
-            and not full["is_sideways"]
-            and full["current_price"] >= MIN_STRONG_BUY_PRICE
-            and full["change_pct"] > 0.0
-            and full["volume"] > 0
-        ):
-            return {
-                "symbol": full["symbol"],
-                "exchange": "DSE",
-                "price": full["current_price"],
-                "change_pct": full["change_pct"],
-                "volume": full["volume"],
-                "vol_ratio": full["vol_ratio"],
-                "signal_code": full["signal_code"],
-                "ml_signal_code": full["ml_signal_code"],
-                "signal": full["signal"],
-                "confidence": full["confidence"],
-                "buy_score": compute_real_buy_score(full),
-                "target_price": full["target_price"],
-                "stop_loss": full["stop_loss"],
-                "rsi": full["rsi"],
-                "bull_votes": full["bull_votes"],
-                "total_votes": full["total_votes"],
-                "is_sideways": full["is_sideways"],
-            }
+        if is_genuine_strong_bullish(full):
+            return build_top_pick_entry(full, exchange="DSE")
         return None
+
+
+def _build_warm_lookup_board_df() -> pd.DataFrame | None:
+    """Builds a candidate DataFrame from warm DSE lookup when the board scrape is momentarily empty."""
+    with _WARM_LOOKUP_LOCK:
+        items = list(_WARM_SYMBOL_LOOKUP.get("DSE", {}).items())
+    if not items:
+        return None
+    rows = []
+    for sym, q in items:
+        ltp = _parse_float(q.get("close") or q.get("ltp"))
+        ycp = _parse_float(q.get("ycp")) or ltp
+        if ltp <= 0 or ycp <= 0:
+            continue
+        rows.append({
+            "symbol": sym,
+            "ltp": ltp,
+            "high": _parse_float(q.get("high")) or ltp,
+            "low": _parse_float(q.get("low")) or ltp,
+            "close": ltp,
+            "ycp": ycp,
+            "value": 0.0,
+            "volume": _parse_float(q.get("volume")),
+        })
+    return pd.DataFrame(rows) if rows else None
 
 
 async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]:
@@ -2691,13 +2718,13 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
 
     if not force_refresh:
         live_cached = cache_get("top_picks_live")
-        if session["is_live"] and live_cached:
+        if session["is_live"] and live_cached and live_cached.get("picks"):
             out = dict(live_cached)
             out["session"] = session
             return out
         if not session["is_live"]:
             cached = load_persistent_picks(cycle_key)
-            if cached:
+            if cached and cached.get("picks"):
                 out = dict(cached)
                 out["session"] = session
                 return out
@@ -2706,35 +2733,54 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
         # Re-check cache after acquiring lock so concurrent requests reuse fresh scan
         if not force_refresh:
             live_cached = cache_get("top_picks_live")
-            if session["is_live"] and live_cached:
+            if session["is_live"] and live_cached and live_cached.get("picks"):
                 out = dict(live_cached)
                 out["session"] = session
                 return out
             if not session["is_live"]:
                 cached = load_persistent_picks(cycle_key)
-                if cached:
+                if cached and cached.get("picks"):
                     out = dict(cached)
                     out["session"] = session
                     return out
+        else:
+            _invalidate_analysis_ttl_cache()
 
         live_df = await get_dynamic_dse_board()
+        if live_df is None or len(live_df) == 0:
+            live_df = _build_warm_lookup_board_df()
         shortlist = rank_active_market_candidates(live_df) if live_df is not None else []
 
-        # Concurrently verify top active liquid candidates with genuine 90D history & 20-indicator consensus
-        low_cands = [c for c in shortlist if MIN_STRONG_BUY_PRICE <= c["price"] < 100.0][:18]
-        high_cands = [c for c in shortlist if c["price"] >= 100.0][:18]
-        sem = asyncio.Semaphore(6)
+        # Scan top 80 active positive-momentum candidates using the exact fetch_and_analyze_stock() pipeline
+        scan_candidates = shortlist[:80]
+        sem = asyncio.Semaphore(8)
 
         results = await asyncio.gather(
-            *(_verify_candidate_90d(cand, sem) for cand in (low_cands + high_cands)),
+            *(_verify_candidate_90d(cand, sem) for cand in scan_candidates),
             return_exceptions=True,
         )
         verified = [r for r in results if isinstance(r, dict)]
 
-        picks = select_genuine_top_picks(verified)
+        picks = select_genuine_top_picks(verified, limit=TOP_PICKS_LIMIT)
+
+        # Pre-warm /api/analyze & /api/market-history cache for the exact Top 9 symbols (with full advice)
+        if picks:
+            async def _prewarm_pick(sym: str) -> None:
+                _TTL_CACHE.pop(f"analyze:DSE:{sym}", None)
+                try:
+                    await fetch_and_analyze_stock(sym, "DSE", skip_llm=False)
+                except Exception:
+                    pass
+
+            await asyncio.gather(
+                *(_prewarm_pick(p["symbol"]) for p in picks),
+                return_exceptions=True,
+            )
+
         payload = {
-            "schema_version": 2,
+            "schema_version": 3,
             "generated_at_bst": get_bst_now().strftime("%d %b %Y, %I:%M %p"),
+            "trading_date": get_locked_trading_date().isoformat(),
             "cycle_key": cycle_key,
             "session": session,
             "picks": picks,
@@ -2750,26 +2796,34 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
                 saved = json.loads(DAILY_CACHE_FILE.read_text(encoding="utf-8"))
                 saved_data = saved.get("data") if isinstance(saved, dict) else None
                 if isinstance(saved_data, dict) and saved_data.get("picks"):
-                    fallback_out = dict(saved_data)
-                    fallback_out["session"] = session
-                    return fallback_out
+                    validated = select_genuine_top_picks(saved_data["picks"], limit=TOP_PICKS_LIMIT)
+                    if validated:
+                        fallback_out = dict(saved_data)
+                        fallback_out["picks"] = validated
+                        fallback_out["session"] = session
+                        return fallback_out
             except Exception as exc:
                 logger.warning("Fallback read of daily_picks_cache.json failed: %s", exc)
 
-        public_snapshot = BASE_DIR.parent / "public" / "assets" / "daily_picks.json"
-        if public_snapshot.exists():
+        for snap_name in ("market_snapshot.json", "daily_picks.json"):
+            public_snapshot = BASE_DIR.parent / "public" / "assets" / snap_name
+            if not public_snapshot.exists():
+                continue
             try:
                 snap = json.loads(public_snapshot.read_text(encoding="utf-8"))
                 if isinstance(snap, dict) and snap.get("picks"):
-                    return {
-                        "schema_version": 2,
-                        "generated_at_bst": str(snap.get("generated_at_bst") or session["bd_time"]),
-                        "cycle_key": cycle_key,
-                        "session": session,
-                        "picks": snap["picks"],
-                    }
+                    validated = select_genuine_top_picks(snap["picks"], limit=TOP_PICKS_LIMIT)
+                    if validated:
+                        return {
+                            "schema_version": 3,
+                            "generated_at_bst": str(snap.get("generated_at_bst") or session["bd_time"]),
+                            "trading_date": str(snap.get("trading_date") or snap.get("cycle_date") or get_locked_trading_date().isoformat()),
+                            "cycle_key": cycle_key,
+                            "session": session,
+                            "picks": validated,
+                        }
             except Exception as exc:
-                logger.warning("Fallback read of public daily_picks.json failed: %s", exc)
+                logger.warning("Fallback read of public %s failed: %s", snap_name, exc)
 
         return payload
 
@@ -2801,6 +2855,10 @@ async def lifespan(_app: FastAPI):
                 needs_lock_sync = is_closing_lock_window and last_locked_cycle != cycle_key
                 should_refresh = first_run or session["is_live"] or needs_lock_sync
                 if should_refresh:
+                    if needs_lock_sync:
+                        _TTL_CACHE.pop("market_live", None)
+                        _TTL_CACHE.pop("top_picks_live", None)
+                        _invalidate_analysis_ttl_cache()
                     await refresh_warm_symbol_lookup(force=first_run or session["is_live"] or needs_lock_sync)
                     await get_live_ticker()
                     await compute_daily_top_picks(force_refresh=needs_lock_sync)
@@ -2821,7 +2879,7 @@ async def lifespan(_app: FastAPI):
                 target_235 = now_after.replace(hour=14, minute=35, second=0, microsecond=0)
                 secs_to_235 = (target_235 - now_after).total_seconds()
                 if 5 < secs_to_235 < sleep_sec:
-                    sleep_sec = int(secs_to_235)
+                    sleep_sec = int(secs_to_235) + 2
                 target_1000 = now_after.replace(hour=10, minute=0, second=0, microsecond=0)
                 secs_to_1000 = (target_1000 - now_after).total_seconds()
                 if 5 < secs_to_1000 < sleep_sec:
@@ -3153,8 +3211,32 @@ async def get_live_ticker() -> dict[str, Any]:
 
 
 @app.get("/api/top-picks")
+@app.get("/api/daily-picks")
 async def get_dynamic_top_picks() -> dict[str, Any]:
     return await compute_daily_top_picks(force_refresh=False)
+
+
+@app.get("/api/market-snapshot")
+async def get_market_snapshot() -> dict[str, Any]:
+    market_live, picks_payload = await asyncio.gather(
+        get_live_ticker(),
+        compute_daily_top_picks(force_refresh=False),
+    )
+    session = picks_payload.get("session") or get_bd_market_session()
+    return {
+        "schema_version": 3,
+        "generated_at_bst": picks_payload.get("generated_at_bst")
+        or get_bst_now().strftime("%d %b %Y, %I:%M %p"),
+        "trading_date": picks_payload.get("trading_date")
+        or get_locked_trading_date().isoformat(),
+        "market_status": "live" if session.get("is_live") else "closing",
+        "indices": {
+            "dsex": market_live.get("dsex", ""),
+            "ds30": market_live.get("ds30", "—"),
+        },
+        "session": session,
+        "picks": picks_payload.get("picks", []),
+    }
 
 
 async def _run_cron_market_sync(force: bool) -> dict[str, Any]:

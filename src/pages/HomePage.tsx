@@ -25,6 +25,7 @@ import { BDAPPS_TOAST_EVENT, consumeBdappsToast } from '../services/bdappsServic
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
 import {
   formatStrongBuyConsensusLine,
+  toBanglaDigits,
 } from '../utils/quantConsensus';
 
 export function HomePage() {
@@ -48,7 +49,8 @@ export function HomePage() {
     markSubscribed,
   } = useFreeQuota();
   const { data: picksData, isLoading, isFetching, refetch } = useTopPicks();
-  const picks: TopPick[] = picksData?.picks || [];
+  const picks: TopPick[] = (picksData?.picks || []).slice(0, 9);
+  const lockedCount = Math.max(0, picks.length - 2);
   const isLiveUnavailable = Boolean(picksData?.live_unavailable);
 
   useEffect(() => {
@@ -248,7 +250,7 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* 6-Card Daily Strong Buy Radar (2 Free + 4 Blurred Until Subscribed) */}
+      {/* 9-Card Daily Strong Bullish Radar (2 Free + Up to 7 Locked Until Subscribed) */}
       <section className="py-12 sm:py-16 bg-slate-50 border-b border-slate-200 w-full max-w-full overflow-x-hidden">
         <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 min-w-0">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 sm:mb-10 min-w-0">
@@ -269,12 +271,12 @@ export function HomePage() {
           {/* Mandatory Self-Risk Disclaimer Banner above Live Radar */}
           <SelfRiskDisclaimerBanner className="mb-6" />
 
-          {!isSubscribed && picks.length > 2 && (
+          {!isSubscribed && lockedCount > 0 && (
             <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-blue-200/90 rounded-xl px-4 py-3 text-xs sm:text-sm">
               <div className="flex items-start sm:items-center gap-2 text-slate-700 min-w-0">
                 <Lock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5 sm:mt-0" />
                 <span>
-                  প্রথম ২টি Strong Bullish Setup পর্যবেক্ষণ <strong className="text-emerald-700">সম্পূর্ণ ফ্রি</strong>। বাকি ৪টি বিশ্লেষণ আনলক করতে Robi &amp; Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।
+                  শীর্ষ ২টি Strong Bullish Setup পর্যবেক্ষণ <strong className="text-emerald-700">সম্পূর্ণ ফ্রি</strong>। বাকি {toBanglaDigits(lockedCount)}টি VIP বিশ্লেষণ আনলক করতে Robi &amp; Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।
                 </span>
               </div>
               <button
@@ -282,7 +284,7 @@ export function HomePage() {
                 onClick={() => handleLockedCardClick()}
                 className="px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap self-start sm:self-center shrink-0 cursor-pointer"
               >
-                বাকি ৪টি আনলক করুন →
+                বাকি {toBanglaDigits(lockedCount)}টি আনলক করুন →
               </button>
             </div>
           )}
@@ -292,7 +294,7 @@ export function HomePage() {
               <Loader2 className="w-8 h-8 text-blue-700 animate-spin mx-auto" />
               <p className="text-sm font-semibold text-slate-800">{LIVE_FEED_WAITING_BN}</p>
               <p className="text-xs text-slate-500">
-                DSE ও CSE লাইভ ডেটা থেকে ১৭-ফিচার XGBoost ও ২০-ইন্ডিকেটর (১৫–২০/২০) যাচাই চলছে।
+                DSE ও CSE লাইভ ডেটা থেকে ১৭-ফিচার XGBoost ও ২০-ইন্ডিকেটর (১৪–২০/২০) যাচাই চলছে।
               </p>
             </div>
           ) : picks.length === 0 ? (
@@ -306,7 +308,7 @@ export function HomePage() {
                   )}
                   <p className="text-sm font-semibold text-slate-800">{LIVE_FEED_WAITING_BN}</p>
                   <p className="text-xs text-slate-500 max-w-lg mx-auto">
-                    কোনো ডেমো বা অনুমানভিত্তিক স্টক দেখানো হয় না। লাইভ সার্ভার প্রস্তুত হলেই প্রকৃত ১৫–২০/২০ Strong Bullish Setup তালিকা স্বয়ংক্রিয়ভাবে লোড হবে।
+                    কোনো ডেমো বা অনুমানভিত্তিক স্টক দেখানো হয় না। লাইভ সার্ভার প্রস্তুত হলেই প্রকৃত ১৪–২০/২০ Strong Bullish Setup তালিকা স্বয়ংক্রিয়ভাবে লোড হবে।
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                     <button
@@ -330,7 +332,7 @@ export function HomePage() {
               ) : (
                 <>
                   <p className="text-sm font-semibold text-slate-800">
-                    বর্তমান রিয়েল-টাইম স্ক্যানে কোনো কোম্পানি একসাথে ML Strong Bullish Setup এবং ১৫/২০+ ইতিবাচক সূচকের কঠোর শর্ত পূরণ করেনি।
+                    বর্তমান রিয়েল-টাইম স্ক্যানে কোনো কোম্পানি একসাথে ML Strong Bullish Setup এবং ১৪/২০+ ইতিবাচক সূচকের কঠোর শর্ত পূরণ করেনি।
                   </p>
                   <p className="text-xs text-slate-500">
                     আমরা কখনোই Hold বা Sideways স্টককে জোরপূর্বক Strong Bullish Setup হিসেবে দেখাই না।
@@ -347,7 +349,7 @@ export function HomePage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 w-full min-w-0">
-              {picks.slice(0, 6).map((item, idx) => {
+              {picks.slice(0, 9).map((item, idx) => {
                 const sectorLabel = findSectorBySymbol(item.symbol);
                 const isPositive = item.change_pct >= 0;
                 const isLocked = !isSubscribed && idx >= 2;
@@ -446,6 +448,9 @@ export function HomePage() {
                             <span className="font-mono-num">{item.rsi}</span>
                           </div>
                           <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                            <span className="text-[10px] font-bold text-blue-800 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-mono-num">
+                              #{toBanglaDigits(idx + 1)}
+                            </span>
                             <h3 className="text-lg font-bold text-slate-900">{item.symbol}</h3>
                             {!isSubscribed && idx < 2 && (
                               <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
