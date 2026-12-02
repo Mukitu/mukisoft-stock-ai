@@ -216,6 +216,7 @@ SECTOR_CATALOG: dict[str, list[str]] = {
 _TTL_CACHE: dict[str, tuple[float, Any]] = {}
 _DAILY_PICKS_MEMORY: dict[str, Any] = {"date_key": "", "data": None}
 _TOP_PICKS_LOCK: asyncio.Lock | None = None
+_CRON_SYNC_TASK: asyncio.Task[None] | None = None
 _http_client: httpx.AsyncClient | None = None
 _SESSION_STORE_LOCK = threading.Lock()
 _SUBSCRIBER_SESSIONS_MEM: dict[str, dict[str, Any]] = {}
@@ -2376,7 +2377,7 @@ def _is_verified_quote_for_session(
     """
     Returns True only when a quote is verified from a live/closing exchange sync
     within the active Asia/Dhaka session window, or belongs to the active locked
-    3:05 PM BST cycle (never unverified stale static data).
+    2:35 PM BST cycle (never unverified stale static data).
     """
     if not quote or _parse_float(quote.get("close") or quote.get("ltp")) <= 0:
         return False
@@ -2795,7 +2796,7 @@ async def lifespan(_app: FastAPI):
                 minutes = now_bst.hour * 60 + now_bst.minute
                 is_closing_lock_window = (
                     now_bst.weekday() in {6, 0, 1, 2, 3}
-                    and (900 <= minutes <= 920)  # 3:00 PM – 3:20 PM BST settlement & 3:05 PM lock
+                    and (870 <= minutes <= 890)  # 2:30 PM – 2:50 PM BST settlement & 2:35 PM lock
                 )
                 needs_lock_sync = is_closing_lock_window and last_locked_cycle != cycle_key
                 should_refresh = first_run or session["is_live"] or needs_lock_sync
@@ -2803,24 +2804,24 @@ async def lifespan(_app: FastAPI):
                     await refresh_warm_symbol_lookup(force=first_run or session["is_live"] or needs_lock_sync)
                     await get_live_ticker()
                     await compute_daily_top_picks(force_refresh=needs_lock_sync)
-                    if is_closing_lock_window and minutes >= 905:
+                    if is_closing_lock_window and minutes >= 875:
                         last_locked_cycle = cycle_key
                 first_run = False
             except Exception as exc:
                 logger.warning("Prewarm task iteration failed: %s", exc)
 
             # Strict Asia/Dhaka schedule:
-            # - Sun–Thu 10:00 AM–3:00 PM BST: 3-minute live refresh (within 2–5 min cache)
-            # - Wake right at 3:05 PM BST (15:05) Sun–Thu to lock closing prices
-            # - Off-market / Fri–Sat weekend lock: keep Thursday 3:05 PM data locked
+            # - Sun–Thu 10:00 AM–2:30 PM BST: 3-minute live refresh (within 2–5 min cache)
+            # - Wake right at 2:35 PM BST (14:35) Sun–Thu to lock closing prices
+            # - Off-market / Fri–Sat weekend lock: keep Thursday 2:35 PM data locked
             now_after = get_bst_now()
             session_after = get_bd_market_session(now_after)
             sleep_sec = 180 if session_after["is_live"] else 600
             if now_after.weekday() in {6, 0, 1, 2, 3}:
-                target_305 = now_after.replace(hour=15, minute=5, second=0, microsecond=0)
-                secs_to_305 = (target_305 - now_after).total_seconds()
-                if 5 < secs_to_305 < sleep_sec:
-                    sleep_sec = int(secs_to_305)
+                target_235 = now_after.replace(hour=14, minute=35, second=0, microsecond=0)
+                secs_to_235 = (target_235 - now_after).total_seconds()
+                if 5 < secs_to_235 < sleep_sec:
+                    sleep_sec = int(secs_to_235)
                 target_1000 = now_after.replace(hour=10, minute=0, second=0, microsecond=0)
                 secs_to_1000 = (target_1000 - now_after).total_seconds()
                 if 5 < secs_to_1000 < sleep_sec:
@@ -2832,7 +2833,11 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        tasks_to_cancel: list[asyncio.Task[Any]] = [task]
+        if _CRON_SYNC_TASK is not None and not _CRON_SYNC_TASK.done():
+            _CRON_SYNC_TASK.cancel()
+            tasks_to_cancel.append(_CRON_SYNC_TASK)
+        await asyncio.gather(*tasks_to_cancel, return_exceptions=True)
         if _http_client is not None:
             await _http_client.aclose()
 
@@ -3152,12 +3157,63 @@ async def get_dynamic_top_picks() -> dict[str, Any]:
     return await compute_daily_top_picks(force_refresh=False)
 
 
+async def _run_cron_market_sync(force: bool) -> dict[str, Any]:
+    """Executes the full DSE & CSE market lookup, index, and top-picks sync."""
+    if force:
+        _TTL_CACHE.pop("market_live", None)
+        _TTL_CACHE.pop("top_picks_live", None)
+        _invalidate_analysis_ttl_cache()
+
+    counts = await refresh_warm_symbol_lookup(force=force)
+    market_live, picks_payload = await asyncio.gather(
+        get_live_ticker(),
+        compute_daily_top_picks(force_refresh=force),
+    )
+
+    result = {
+        "status": "ok",
+        "synced_at_bst": get_bst_now().strftime("%d %b %Y, %I:%M %p BST"),
+        "counts": counts,
+        "market_live": {
+            "status": market_live.get("status"),
+            "dsex": market_live.get("dsex"),
+            "ds30": market_live.get("ds30"),
+            "updated": market_live.get("updated"),
+        },
+        "top_picks_count": len(picks_payload.get("picks", [])),
+        "session": picks_payload.get("session"),
+    }
+    logger.info(
+        "Cron market sync completed: dsex=%s ds30=%s picks=%d counts=%s",
+        result["market_live"]["dsex"],
+        result["market_live"]["ds30"],
+        result["top_picks_count"],
+        counts,
+    )
+    return result
+
+
+async def _background_cron_market_sync(force: bool) -> None:
+    try:
+        await _run_cron_market_sync(force=force)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.exception("Background cron market sync failed: %s", exc)
+
+
 @app.get("/api/cron/sync-market")
 async def cron_sync_market(
     request: Request,
     force: bool = Query(default=True),
+    wait: bool = Query(default=False),
 ) -> dict[str, Any]:
-    """Synchronizes live/closing DSE & CSE board quotes, market indices, and daily top picks."""
+    """
+    Triggers synchronization of live/closing DSE & CSE board quotes, market indices, and daily top picks.
+    Runs asynchronously in the background by default so external cron callers (e.g. cron-job.org) receive
+    an immediate 200 OK without timing out. Pass ?wait=true to await completion synchronously.
+    """
+    global _CRON_SYNC_TASK
     cron_secret = os.getenv("CRON_SECRET", "").strip()
     if cron_secret:
         auth_header = request.headers.get("authorization", "")
@@ -3170,29 +3226,19 @@ async def cron_sync_market(
         if not provided or not hmac.compare_digest(provided, cron_secret):
             raise HTTPException(status_code=401, detail="Unauthorized cron sync request.")
 
-    if force:
-        _TTL_CACHE.pop("market_live", None)
-        _TTL_CACHE.pop("top_picks_live", None)
-        _invalidate_analysis_ttl_cache()
+    if wait:
+        return await _run_cron_market_sync(force=force)
 
-    counts = await refresh_warm_symbol_lookup(force=force)
-    market_live, picks_payload = await asyncio.gather(
-        get_live_ticker(),
-        compute_daily_top_picks(force_refresh=force),
-    )
+    already_running = _CRON_SYNC_TASK is not None and not _CRON_SYNC_TASK.done()
+    if not already_running:
+        _CRON_SYNC_TASK = asyncio.create_task(_background_cron_market_sync(force=force))
 
     return {
         "status": "ok",
-        "synced_at_bst": get_bst_now().strftime("%d %b %Y, %I:%M %p"),
-        "counts": counts,
-        "market_live": {
-            "status": market_live.get("status"),
-            "dsex": market_live.get("dsex"),
-            "ds30": market_live.get("ds30"),
-            "updated": market_live.get("updated"),
-        },
-        "top_picks_count": len(picks_payload.get("picks", [])),
-        "session": picks_payload.get("session"),
+        "queued": not already_running,
+        "already_running": already_running,
+        "triggered_at_bst": get_bst_now().strftime("%d %b %Y, %I:%M %p BST"),
+        "session": get_bd_market_session(),
     }
 
 

@@ -121,11 +121,11 @@ export function buildIntraday1mOhlcv(
   const bstMins = bstNow.getHours() * 60 + bstNow.getMinutes();
   const sessionInfo = getBDMarketSession();
 
-  // DSE/CSE session runs 10:00 (600) to 15:00 (900) BST
+  // DSE/CSE session runs 10:00 (600) to 14:30 (870) BST (270 minutes)
   const startMin = 600;
-  let barCount = 300;
+  let barCount = 270;
   if (sessionInfo.is_live && sessionDate === bstIso) {
-    barCount = Math.max(15, Math.min(300, bstMins - startMin + 1));
+    barCount = Math.max(15, Math.min(270, bstMins - startMin + 1));
   }
 
   const span = Math.max(0, high - low);

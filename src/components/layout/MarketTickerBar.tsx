@@ -1,9 +1,20 @@
+import { useEffect, useState } from 'react';
 import { useMarketLive } from '../../hooks/useMarketQueries';
-import { getBDMarketSession } from '../../utils/bdMarketSession';
+import { formatBstClock, getBDMarketSession } from '../../utils/bdMarketSession';
 
 export function MarketTickerBar() {
   const { data } = useMarketLive();
-  const session = data?.session || getBDMarketSession();
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const session = getBDMarketSession(now);
+  const liveClock = formatBstClock(now);
 
   return (
     <div className="w-full max-w-full overflow-x-hidden bg-slate-900 text-slate-200 text-[11px] sm:text-xs border-b border-slate-800">
@@ -35,8 +46,8 @@ export function MarketTickerBar() {
         </div>
 
         <div className="hidden md:flex items-center gap-3 text-slate-400 shrink-0">
-          <span>সময় (BST):</span>
-          <span className="font-mono-num text-slate-200">{data?.updated || session.bd_time}</span>
+          <span>সময় (BST / UTC+6):</span>
+          <span className="font-mono-num text-slate-200">{liveClock}</span>
           <span aria-hidden="true">·</span>
           <span>DSE &amp; CSE</span>
         </div>

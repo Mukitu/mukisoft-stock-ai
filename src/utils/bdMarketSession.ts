@@ -19,6 +19,7 @@ interface DhakaParts {
   weekday: number; // 0=Sun..6=Sat
   hour: number; // 0..23
   minute: number; // 0..59
+  second: number; // 0..59
 }
 
 function getDhakaParts(baseDate: Date = new Date()): DhakaParts {
@@ -31,6 +32,7 @@ function getDhakaParts(baseDate: Date = new Date()): DhakaParts {
       weekday: 'short',
       hour: '2-digit',
       minute: '2-digit',
+      second: '2-digit',
       hour12: false,
     });
     const parts = fmt.formatToParts(baseDate);
@@ -46,6 +48,7 @@ function getDhakaParts(baseDate: Date = new Date()): DhakaParts {
       weekday: DHAKA_WEEKDAY_MAP[map.weekday ?? 'Sun'] ?? 0,
       hour: rawHour === 24 ? 0 : rawHour,
       minute: Number(map.minute ?? 0),
+      second: Number(map.second ?? 0),
     };
   } catch {
     const utcMs = baseDate.getTime() + baseDate.getTimezoneOffset() * 60_000;
@@ -57,13 +60,14 @@ function getDhakaParts(baseDate: Date = new Date()): DhakaParts {
       weekday: d.getDay(),
       hour: d.getHours(),
       minute: d.getMinutes(),
+      second: d.getSeconds(),
     };
   }
 }
 
 export function getBstDate(baseDate: Date = new Date()): Date {
   const p = getDhakaParts(baseDate);
-  return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, 0, 0);
+  return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, 0);
 }
 
 export function formatBstTimestamp(baseDate: Date = new Date()): string {
@@ -76,11 +80,22 @@ export function formatBstTimestamp(baseDate: Date = new Date()): string {
   return `${day} ${month} ${p.year}, ${String(hours).padStart(2, '0')}:${minutes} ${ampm} BST`;
 }
 
+export function formatBstClock(baseDate: Date = new Date()): string {
+  const p = getDhakaParts(baseDate);
+  const day = String(p.day).padStart(2, '0');
+  const month = DHAKA_MONTHS[p.month - 1] || 'Jan';
+  const ampm = p.hour >= 12 ? 'PM' : 'AM';
+  const hours = p.hour % 12 || 12;
+  const minutes = String(p.minute).padStart(2, '0');
+  const seconds = String(p.second).padStart(2, '0');
+  return `${day} ${month} ${p.year}, ${String(hours).padStart(2, '0')}:${minutes}:${seconds} ${ampm}`;
+}
+
 /**
- * Returns YYYY-MM-DD of the latest locked 3:05 PM BST trading session in Asia/Dhaka:
- * - Sun–Thu >= 15:05 BST: today
- * - Mon–Thu < 15:05 BST: previous day
- * - Fri, Sat, and Sun < 15:05 BST: Thursday
+ * Returns YYYY-MM-DD of the latest locked 2:35 PM BST trading session in Asia/Dhaka:
+ * - Sun–Thu >= 14:35 BST: today
+ * - Mon–Thu < 14:35 BST: previous day
+ * - Fri, Sat, and Sun < 14:35 BST: Thursday
  */
 export function getLockedTradingDateBst(baseDate: Date = new Date()): string {
   const p = getDhakaParts(baseDate);
@@ -91,9 +106,9 @@ export function getLockedTradingDateBst(baseDate: Date = new Date()): string {
     d.setUTCDate(d.getUTCDate() - 1);
   } else if (p.weekday === 6) {
     d.setUTCDate(d.getUTCDate() - 2);
-  } else if (p.weekday === 0 && mins < 905) {
+  } else if (p.weekday === 0 && mins < 875) {
     d.setUTCDate(d.getUTCDate() - 3);
-  } else if (p.weekday >= 1 && p.weekday <= 4 && mins < 905) {
+  } else if (p.weekday >= 1 && p.weekday <= 4 && mins < 875) {
     d.setUTCDate(d.getUTCDate() - 1);
   }
 
@@ -104,7 +119,7 @@ export function getLockedTradingDateBst(baseDate: Date = new Date()): string {
 }
 
 export function getBstCycleStamp(baseDate: Date = new Date()): string {
-  return `${getLockedTradingDateBst(baseDate)}_1505BST`;
+  return `${getLockedTradingDateBst(baseDate)}_1435BST`;
 }
 
 export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionInfo {
@@ -114,26 +129,26 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
   const isTradingDay = day >= 0 && day <= 4;
   const bdTime = formatBstTimestamp(baseDate);
 
-  // Live window: Sun–Thu 10:00 AM – 3:00 PM BST
-  if (isTradingDay && mins >= 600 && mins < 900) {
+  // Live window: Sun–Thu 10:00 AM – 2:30 PM BST (600..869 mins)
+  if (isTradingDay && mins >= 600 && mins < 870) {
     return {
       is_live: true,
       mode: 'LIVE',
       cardTiming: 'রিয়েল-টাইম টেকনিক্যাল পর্যবেক্ষণ (Live)',
-      badge: 'লাইভ মার্কেট সেশন চলছে (১০:০০ AM – ৩:০০ PM BST)',
+      badge: 'লাইভ মার্কেট সেশন চলছে (১০:০০ AM - ২:৩০ PM BST)',
       headline: 'লাইভ AI টেকনিক্যাল র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
       subtext: 'রিয়েল-টাইম বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ',
       bd_time: bdTime,
     };
   }
 
-  // Weekend lock: Thursday 3:05 PM BST through Friday & Saturday
-  if (day === 5 || day === 6 || (day === 4 && mins >= 905)) {
+  // Weekend lock: Thursday 2:35 PM BST through Friday & Saturday
+  if (day === 5 || day === 6 || (day === 4 && mins >= 875)) {
     return {
       is_live: false,
       mode: 'WEEKEND',
-      cardTiming: 'বৃহস্পতিবার ৩:০৫ PM ক্লোজিং ডেটা লকড',
-      badge: 'সাপ্তাহিক মার্কেট বন্ধ - বৃহস্পতিবার ৩:০৫ PM ক্লোজিং ডেটা লকড · পরবর্তী সেশন রবিবার সকাল ১০:০০টা',
+      cardTiming: 'বৃহস্পতিবার ২:৩৫ PM ক্লোজিং ডেটা লকড',
+      badge: 'সাপ্তাহিক মার্কেট বন্ধ - বৃহস্পতিবার ২:৩৫ PM ক্লোজিং ডেটা লকড · পরবর্তী সেশন রবিবার সকাল ১০:০০টা',
       headline: 'সাপ্তাহিক AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
       subtext: 'বৃহস্পতিবারের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর বিশ্লেষণে চিহ্নিত রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ তালিকা',
       bd_time: bdTime,
@@ -144,10 +159,10 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
     return {
       is_live: false,
       mode: 'PRE_MARKET',
-      cardTiming: 'পূর্ববর্তী ৩:০৫ PM BST ক্লোজিং ডেটা লকড',
+      cardTiming: 'পূর্ববর্তী ২:৩৫ PM BST ক্লোজিং ডেটা লকড',
       badge: 'প্রি-মার্কেট প্রস্তুতি · আজ সকাল ১০:০০টায় লেনদেন শুরু',
       headline: 'প্রি-মার্কেট AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
-      subtext: 'সর্বশেষ ৩:০৫ PM BST ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক গবেষণামূলক টেকনিক্যাল তালিকা',
+      subtext: 'সর্বশেষ ২:৩৫ PM BST ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক গবেষণামূলক টেকনিক্যাল তালিকা',
       bd_time: bdTime,
     };
   }
@@ -155,8 +170,8 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
   return {
     is_live: false,
     mode: 'DAILY_LOCK',
-    cardTiming: 'সর্বশেষ ৩:০৫ PM BST ক্লোজিং বিশ্লেষণ লকড',
-    badge: 'মার্কেট বন্ধ - সর্বশেষ ৩:০৫ PM ক্লোজিং ডেটা লকড · পরবর্তী সেশন সকাল ১০:০০টা BST',
+    cardTiming: 'সর্বশেষ ২:৩৫ PM BST ক্লোজিং বিশ্লেষণ লকড',
+    badge: 'মার্কেট বন্ধ - সর্বশেষ ২:৩৫ PM ক্লোজিং ডেটা লকড · পরবর্তী সেশন সকাল ১০:০০টা BST',
     headline: 'ডেইলি AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
     subtext: 'আজকের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক গবেষণামূলক টেকনিক্যাল তালিকা',
     bd_time: bdTime,

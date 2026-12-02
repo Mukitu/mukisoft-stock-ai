@@ -1,8 +1,8 @@
-name: Daily 3:05 PM BST Market Sync & AI Stock Picks
+name: Daily 2:35 PM BST Market Sync & AI Stock Picks
 
 on:
   schedule:
-    - cron: '5 9 * * 0,1,2,3,4' # 3:05 PM BST (09:05 UTC, Sun-Thu after DSE/CSE 2:30 PM close)
+    - cron: '35 8 * * 0-4' # 2:35 PM BST (08:35 UTC, Sun-Thu right after DSE/CSE 2:30 PM close)
   workflow_dispatch:
 
 permissions:
@@ -48,7 +48,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No snapshot changes to commit."
           else
-            git commit -m "chore(daily-sync): update 3:05 PM BST DSE/CSE prices & 90D ML snapshots"
+            git commit -m "chore(daily-sync): update 2:35 PM BST DSE/CSE prices & 90D ML snapshots"
             git pull --rebase -X theirs origin main
             git push origin HEAD:main
           fi
