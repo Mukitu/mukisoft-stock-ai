@@ -1,26 +1,26 @@
 {
   "schema_version": 2,
-  "generated_at_bst": "01 Dec 2026, 04:12 AM",
-  "trading_date": "2026-11-30",
-  "market_status": "closing",
+  "generated_at_bst": "02 Dec 2026, 12:08 PM",
+  "trading_date": "2026-12-01",
+  "market_status": "live",
   "indices": {
-    "dsex": "5,564.26",
-    "dsex_change": 3.88,
-    "dsex_change_pct": 0.07,
-    "ds30": "2,103.24",
-    "ds30_change": 3.75,
-    "ds30_change_pct": 0.18,
-    "dses": "1,068.28"
+    "dsex": "5,652.64",
+    "dsex_change": 38.58,
+    "dsex_change_pct": 0.69,
+    "ds30": "2,134.59",
+    "ds30_change": 15.15,
+    "ds30_change_pct": 0.71,
+    "dses": "1,080.61"
   },
   "session": {
-    "is_live": false,
-    "is_locked": true,
-    "locked_date": "2026-11-30",
-    "mode": "DAILY_LOCK",
-    "badge": "মার্কেট বন্ধ - সর্বশেষ ৩:০৫ PM ক্লোজিং ডেটা লকড • পরবর্তী সেশন সকাল ১০:০০টা BST",
-    "headline": "আগামী কার্যদিবসের Strong Bullish Setup পর্যবেক্ষণ তালিকা",
-    "subtext": "সর্বশেষ ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত গবেষণামূলক তালিকা",
-    "bd_time": "01 Dec 2026, 04:12 AM"
+    "is_live": true,
+    "is_locked": false,
+    "locked_date": "2026-12-01",
+    "mode": "LIVE",
+    "badge": "লাইভ মার্কেট চলছে (১০:০০ AM – ৩:০০ PM BST)",
+    "headline": "লাইভ টেকনিক্যাল বুলিশ সেটআপ রাডার (Strong Bullish Setup)",
+    "subtext": "রিয়েল-টাইম বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ",
+    "bd_time": "02 Dec 2026, 12:08 PM"
   },
   "picks": []
 }
