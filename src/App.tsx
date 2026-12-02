@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MarketTickerBar } from './components/layout/MarketTickerBar';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
+import { FloatingWhatsAppButton } from './components/common/WhatsAppCommunity';
 import { HomePage } from './pages/HomePage';
 import { AnalyzerPage } from './pages/AnalyzerPage';
 import { MarketTerminalPage } from './pages/MarketTerminalPage';
@@ -51,6 +52,7 @@ export function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           <Footer />
+          <FloatingWhatsAppButton />
         </div>
       </BrowserRouter>
     </QueryClientProvider>

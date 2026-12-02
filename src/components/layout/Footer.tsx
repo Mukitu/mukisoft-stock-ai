@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { WHATSAPP_COMMUNITY_URL, WhatsAppIcon } from '../common/WhatsAppCommunity';
 
 export function Footer() {
   return (
@@ -33,6 +34,16 @@ export function Footer() {
             <Link to="/risk-disclosure" className="text-blue-700 hover:underline font-semibold">
               বিনিয়োগ ঝুঁকি ও নীতিমালা
             </Link>
+            <a
+              href={WHATSAPP_COMMUNITY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-export-ignore="true"
+              className="inline-flex items-center gap-1.5 text-emerald-700 hover:text-emerald-800 hover:underline font-semibold"
+            >
+              <WhatsAppIcon className="w-3.5 h-3.5" />
+              <span>Official WhatsApp Community</span>
+            </a>
           </div>
           <p className="text-[11px] text-slate-400">
             সতর্কীকরণ (Self-Risk): MukiSoft Stock AI কোনো BSEC-নিবন্ধিত ব্রোকারেজ হাউজ বা আর্থিক উপদেষ্টা নয়; এটি একটি রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ প্ল্যাটফর্ম।

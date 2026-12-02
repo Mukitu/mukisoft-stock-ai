@@ -14,6 +14,7 @@ import { BanglaReportCard } from '../components/common/BanglaReportCard';
 import { FreeQuotaBanner } from '../components/common/FreeQuotaBanner';
 import { ReportExportFooter, ReportExportHeader } from '../components/common/ReportExportChrome';
 import { ReportExportMenu } from '../components/common/ReportExportMenu';
+import { WhatsAppReportBanner } from '../components/common/WhatsAppCommunity';
 import { FreeQuotaPaywallModal } from '../components/bdapps/FreeQuotaPaywallModal';
 import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
 import {
@@ -1055,6 +1056,9 @@ export function AnalyzerPage() {
 
             {isExporting && <ReportExportFooter refId={exportRefId} timestamp={exportTimestamp} />}
           </div>
+
+          {/* WhatsApp Discussion Banner (Strictly Outside Export Wrapper) */}
+          <WhatsAppReportBanner />
 
           {/* Price Movement Chart */}
           <section className="bg-white border border-slate-200 p-6 rounded-xl">

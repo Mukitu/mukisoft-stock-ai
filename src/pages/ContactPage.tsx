@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ExternalLink, User } from 'lucide-react';
 import { submitContactMessage } from '../services/apiClient';
+import { WHATSAPP_COMMUNITY_URL, WhatsAppIcon } from '../components/common/WhatsAppCommunity';
 
 export function ContactPage() {
   const [name, setName] = useState('');
@@ -84,6 +85,18 @@ export function ContactPage() {
           </div>
           <div>
             <strong className="text-slate-900">অবস্থান:</strong> রাজশাহী, বাংলাদেশ
+          </div>
+          <div className="pt-2" data-export-ignore="true">
+            <a
+              href={WHATSAPP_COMMUNITY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold transition-colors"
+            >
+              <WhatsAppIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Official WhatsApp Community</span>
+              <ExternalLink className="w-3 h-3 shrink-0" />
+            </a>
           </div>
         </div>
       </div>

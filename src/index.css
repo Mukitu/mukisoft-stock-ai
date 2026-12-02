@@ -22,7 +22,8 @@
     font-feature-settings: "kern" 1, "liga" 1;
   }
 
-  .export-mode .export-hide {
+  .export-mode .export-hide,
+  .export-mode [data-export-ignore="true"] {
     display: none !important;
   }
 

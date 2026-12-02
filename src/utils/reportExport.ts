@@ -136,6 +136,12 @@ async function captureIsolatedReportPng(element: HTMLElement): Promise<{
     fontFeatureSettings: '"kern" 1, "liga" 1',
   };
 
+  const shouldIncludeExportNode = (domNode: HTMLElement): boolean =>
+    !(
+      domNode instanceof HTMLElement &&
+      (domNode.dataset.exportIgnore === 'true' || domNode.classList.contains('export-hide'))
+    );
+
   const { toPng } = await import('html-to-image');
   let dataUrl: string;
   try {
@@ -144,6 +150,7 @@ async function captureIsolatedReportPng(element: HTMLElement): Promise<{
       backgroundColor: '#f8fafc',
       cacheBust: false,
       style: captureStyle,
+      filter: shouldIncludeExportNode,
     });
   } catch {
     dataUrl = await toPng(element, {
@@ -152,6 +159,7 @@ async function captureIsolatedReportPng(element: HTMLElement): Promise<{
       cacheBust: false,
       skipFonts: true,
       style: captureStyle,
+      filter: shouldIncludeExportNode,
     });
   }
 
