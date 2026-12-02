@@ -173,11 +173,14 @@ export function HomePage() {
 
           {/* Block 2: BDApps (Robi & Cirkle) Subscription & OTP Card (order-2 above-the-fold on mobile, full right column on lg desktop) */}
           <div className="order-2 lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 flex flex-col w-full min-w-0">
-            <BdappsSubscriptionCard />
+            <BdappsSubscriptionCard isSubscribed={isSubscribed} />
           </div>
 
           {/* Block 3: Quick Stock Search & Trust Metrics (order-3 below subscription card on mobile, bottom-left on lg desktop) */}
-          <div className="order-3 lg:col-span-7 lg:col-start-1 lg:row-start-2 flex flex-col justify-start space-y-5 min-w-0 pt-1 lg:pt-0">
+          <div
+            id="free-analysis-section"
+            className="order-3 lg:col-span-7 lg:col-start-1 lg:row-start-2 flex flex-col justify-start space-y-5 min-w-0 pt-1 lg:pt-0 scroll-mt-20"
+          >
             <p className="sm:hidden text-slate-600 text-xs leading-relaxed">
               DSE ও CSE-এর যেকোনো শেয়ারের ১৭-ফিচার XGBoost মডেল ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণ দেখুন।
             </p>

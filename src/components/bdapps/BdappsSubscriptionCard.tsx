@@ -43,6 +43,7 @@ interface BdappsSubscriptionCardProps {
   highlighted?: boolean;
   unlockPrompt?: string | null;
   embeddedInModal?: boolean;
+  isSubscribed?: boolean;
   onSubscribed?: (session: BdappsSession) => void;
 }
 
@@ -50,6 +51,7 @@ export function BdappsSubscriptionCard({
   highlighted = false,
   unlockPrompt = null,
   embeddedInModal = false,
+  isSubscribed: isSubscribedProp,
   onSubscribed,
 }: BdappsSubscriptionCardProps) {
   const navigate = useNavigate();
@@ -425,6 +427,14 @@ export function BdappsSubscriptionCard({
   const mobileInputId = embeddedInModal ? 'bdapps-modal-mobile-input' : 'bdapps-mobile-input';
   const otpInputId = embeddedInModal ? 'bdapps-modal-otp-input' : 'bdapps-otp-input';
   const consentCheckboxId = embeddedInModal ? 'bdapps-modal-consent-checkbox' : 'bdapps-consent-checkbox';
+  const isSubscribed = Boolean(isSubscribedProp || activeSession || step === 'verified');
+
+  const scrollToFreeAnalysis = () => {
+    const target = document.getElementById('free-analysis-section');
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   const renderConsentBlock = () => (
     <div className="space-y-2 w-full min-w-0">
@@ -504,6 +514,18 @@ export function BdappsSubscriptionCard({
               আপনার Robi &amp; Cirkle মোবাইল নম্বর দিন, OTP আসবে সেই নম্বরে। ভেরিফাই ও অ্যাক্টিভেট করলেই আপনার ড্যাশবোর্ড ও সকল প্রিমিয়াম AI টেকনিক্যাল বিশ্লেষণ টুল আনলক হয়ে যাবে।
             </p>
           </div>
+
+          {!isSubscribed && (
+            <button
+              type="button"
+              onClick={scrollToFreeAnalysis}
+              className="w-full inline-flex items-center justify-start rounded-xl border border-emerald-200/90 bg-gradient-to-r from-emerald-50 to-blue-50 hover:from-emerald-100/80 hover:to-blue-100/80 px-3 py-2 text-left text-[11px] sm:text-xs font-semibold text-emerald-900 transition-colors cursor-pointer"
+            >
+              <span className="leading-snug">
+                🎁 প্রতি ২৪ ঘণ্টায় ২টি ফ্রি অ্যানালাইসিস করতে নিচে যান ↓
+              </span>
+            </button>
+          )}
 
           {unlockPrompt && (
             <div className="rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-900 leading-relaxed">
