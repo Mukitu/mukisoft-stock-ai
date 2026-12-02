@@ -1,10 +1,10 @@
 {
   "schema_version": 2,
-  "generated_at_bst": "02 Dec 2026, 12:08 PM",
+  "generated_at_bst": "02 Dec 2026, 12:43 PM",
   "trading_date": "2026-12-01",
   "market_status": "live",
   "indices": {
-    "dsex": "5,652.64",
+    "dsex": "5,636.60",
     "dsex_change": 38.58,
     "dsex_change_pct": 0.69,
     "ds30": "2,134.59",
@@ -20,7 +20,7 @@
     "badge": "লাইভ মার্কেট চলছে (১০:০০ AM – ৩:০০ PM BST)",
     "headline": "লাইভ টেকনিক্যাল বুলিশ সেটআপ রাডার (Strong Bullish Setup)",
     "subtext": "রিয়েল-টাইম বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ",
-    "bd_time": "02 Dec 2026, 12:08 PM"
+    "bd_time": "02 Dec 2026, 12:43 PM"
   },
   "picks": []
 }
