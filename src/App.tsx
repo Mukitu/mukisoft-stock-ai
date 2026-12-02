@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Analytics } from '@vercel/analytics/react';
 import { MarketTickerBar } from './components/layout/MarketTickerBar';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
@@ -37,6 +38,7 @@ export function App() {
       <BrowserRouter>
         <ScrollToTop />
         <SessionEnforcer />
+        <Analytics />
         <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-slate-50 text-slate-900">
           <MarketTickerBar />
           <Navbar />
