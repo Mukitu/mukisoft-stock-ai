@@ -78,6 +78,7 @@ export function App() {
             <Route path="/contact" element={<ContactPage />} />
             <Route path="/disclaimer" element={<RiskDisclosurePage />} />
             <Route path="/risk-disclosure" element={<RiskDisclosurePage />} />
+            <Route path="/risk-policy" element={<RiskDisclosurePage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           <Footer />
