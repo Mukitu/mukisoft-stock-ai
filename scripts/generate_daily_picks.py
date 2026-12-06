@@ -36,6 +36,12 @@ sys.path.insert(0, str(ROOT_DIR / "backend"))
 # Must be set before importing bdshare so bdshare.util.vars.DSE_SOURCE picks it up at import time
 os.environ.setdefault("BDSHARE_SOURCE", "new")
 
+from market_schedule import (  # noqa: E402
+    get_bd_market_session,
+    get_bst_now,
+    get_locked_trading_date,
+)
+
 HAS_LOCAL_ML_STACK = True
 try:
     import pandas as pd
@@ -49,9 +55,6 @@ try:
         build_manual_ohlcv_frame,
         build_top_pick_entry,
         compute_real_buy_score,
-        get_bd_market_session,
-        get_bst_now,
-        get_locked_trading_date,
         is_genuine_strong_bullish,
         rank_active_market_candidates,
         select_genuine_top_picks,
@@ -987,23 +990,8 @@ def build_post_market_snapshots() -> int:
 
 
 def _stdlib_bst_now_and_session() -> tuple[dt.datetime, dict[str, Any]]:
-    bst_tz = dt.timezone(dt.timedelta(hours=6))
-    now_bst = dt.datetime.now(bst_tz)
-    weekday = now_bst.weekday()  # Mon=0 .. Sun=6
-    minutes = now_bst.hour * 60 + now_bst.minute
-    is_trading_day = weekday in {6, 0, 1, 2, 3}
-    is_live = is_trading_day and (10 * 60 <= minutes <= 14 * 60 + 30)
-    mode = "live" if is_live else ("weekend" if weekday in {4, 5} else "post_market")
-    session = {
-        "is_live": is_live,
-        "mode": mode,
-        "status_bn": (
-            "লাইভ মার্কেট সেশন চলছে (১০:০০ – ০২:৩০)"
-            if is_live
-            else "মার্কেট বন্ধ — সর্বশেষ ক্লোজিং ডেটা প্রদর্শিত"
-        ),
-        "bd_time": now_bst.strftime("%d %b %Y, %I:%M %p BST"),
-    }
+    now_bst = get_bst_now()
+    session = get_bd_market_session(now_bst)
     return now_bst, session
 
 
@@ -1040,7 +1028,7 @@ def build_remote_render_ml_snapshots() -> int:
     """
     now_bst, session = _stdlib_bst_now_and_session()
     generated_at_bst = now_bst.strftime("%d %b %Y, %I:%M %p")
-    trading_date = now_bst.strftime("%Y-%m-%d")
+    trading_date = get_locked_trading_date(now_bst).isoformat()
 
     print(f"Starting Live Render + DSE Closing ML Sync at {generated_at_bst} BST...")
 

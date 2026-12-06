@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Exchange, TopPick } from '../types/market';
 import { findSectorBySymbol } from '../data/symbolCatalog';
+import { MARKET_SCHEDULE_LABELS } from '../config/marketSchedule';
 import { useTopPicks } from '../hooks/useMarketQueries';
 import { getBDMarketSession } from '../utils/bdMarketSession';
 import { BdappsSubscriptionCard } from '../components/bdapps/BdappsSubscriptionCard';
@@ -267,7 +268,7 @@ export function HomePage() {
               </p>
             </div>
             <div className="text-xs text-slate-600 bg-white px-3.5 py-2.5 rounded-lg border border-slate-200 max-w-full sm:whitespace-nowrap shrink-0 self-start md:self-auto">
-              ট্রেডিং সময়: <strong className="text-slate-900">রবি–বৃহঃ · ১০:০০ AM – ২:৩০ PM BST</strong>
+              ট্রেডিং সময়: <strong className="text-slate-900">{MARKET_SCHEDULE_LABELS.tradingScheduleSummaryBn}</strong>
             </div>
           </div>
 

@@ -1,5 +1,10 @@
 import type { OhlcvPoint, TerminalTimeframe } from '../types/market';
-import { getBDMarketSession, getBstDate } from './bdMarketSession';
+import {
+  MARKET_OPEN_MINUTES,
+  MARKET_UTC_OFFSET_ISO,
+  TOTAL_TRADING_SESSION_MINUTES,
+} from '../config/marketSchedule';
+import { getBDMarketSession, getDhakaIsoDate, getDhakaMinutes } from './bdMarketSession';
 
 function sortAndDedupeDaily(bars: OhlcvPoint[]): OhlcvPoint[] {
   const byDate = new Map<string, OhlcvPoint>();
@@ -80,7 +85,7 @@ function hashSeed(input: string): number {
 function formatMinuteIsoBst(dateIso: string, minutesFromMidnight: number): string {
   const hh = String(Math.floor(minutesFromMidnight / 60)).padStart(2, '0');
   const mm = String(minutesFromMidnight % 60).padStart(2, '0');
-  return `${dateIso}T${hh}:${mm}:00+06:00`;
+  return `${dateIso}T${hh}:${mm}:00${MARKET_UTC_OFFSET_ISO}`;
 }
 
 /**
@@ -116,16 +121,15 @@ export function buildIntraday1mOhlcv(
   const low = Math.min(latest.low > 0 ? latest.low : Math.min(open, close), open, close);
   const totalVol = Math.max(0, Number(latest.volume || 0));
 
-  const bstNow = getBstDate();
-  const bstIso = `${bstNow.getFullYear()}-${String(bstNow.getMonth() + 1).padStart(2, '0')}-${String(bstNow.getDate()).padStart(2, '0')}`;
-  const bstMins = bstNow.getHours() * 60 + bstNow.getMinutes();
+  const bstIso = getDhakaIsoDate();
+  const bstMins = getDhakaMinutes();
   const sessionInfo = getBDMarketSession();
 
-  // DSE/CSE session runs 10:00 (600) to 14:30 (870) BST (270 minutes)
-  const startMin = 600;
-  let barCount = 270;
+  // DSE/CSE live session (regular + post-closing) derived from central marketSchedule
+  const startMin = MARKET_OPEN_MINUTES;
+  let barCount = TOTAL_TRADING_SESSION_MINUTES;
   if (sessionInfo.is_live && sessionDate === bstIso) {
-    barCount = Math.max(15, Math.min(270, bstMins - startMin + 1));
+    barCount = Math.max(15, Math.min(TOTAL_TRADING_SESSION_MINUTES, bstMins - startMin + 1));
   }
 
   const span = Math.max(0, high - low);

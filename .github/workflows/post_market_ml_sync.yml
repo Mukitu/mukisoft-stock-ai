@@ -2,7 +2,7 @@ name: Post-Market ML Analysis & Edge Snapshot Sync
 
 on:
   schedule:
-    - cron: '40 8 * * 0,1,2,3,4' # 08:40 UTC = 2:40 PM BST (Sun–Thu right after DSE/CSE close)
+    - cron: '40 8 * * 0,1,2,3,4' # 08:40 UTC = 2:40 PM BST (Sun–Thu after 10:00 AM–2:20 PM regular & 2:20–2:30 PM post-closing close)
   workflow_dispatch:
 
 permissions:

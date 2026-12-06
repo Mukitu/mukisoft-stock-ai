@@ -56,9 +56,17 @@ except Exception as exc:
 
 try:
     from backend.quant_engine import (
+        MARKET_OPEN_HOUR,
+        MARKET_OPEN_MINUTE,
+        MARKET_UTC_OFFSET_ISO,
         MIN_STRONG_BUY_PRICE,
         MIN_STRONG_BUY_VOTES,
+        POST_CLOSE_MINUTES,
+        POST_MARKET_READY_HOUR,
+        POST_MARKET_READY_MINUTE,
+        POST_MARKET_READY_MINUTES,
         TOP_PICKS_LIMIT,
+        TRADING_WEEKDAYS_PY,
         analyze_ohlcv_dataframe,
         build_manual_ohlcv_frame,
         build_top_pick_entry,
@@ -83,9 +91,17 @@ try:
     )
 except ImportError:
     from quant_engine import (
+        MARKET_OPEN_HOUR,
+        MARKET_OPEN_MINUTE,
+        MARKET_UTC_OFFSET_ISO,
         MIN_STRONG_BUY_PRICE,
         MIN_STRONG_BUY_VOTES,
+        POST_CLOSE_MINUTES,
+        POST_MARKET_READY_HOUR,
+        POST_MARKET_READY_MINUTE,
+        POST_MARKET_READY_MINUTES,
         TOP_PICKS_LIMIT,
+        TRADING_WEEKDAYS_PY,
         analyze_ohlcv_dataframe,
         build_manual_ohlcv_frame,
         build_top_pick_entry,
@@ -246,7 +262,7 @@ def _record_intraday_tick(exchange: str, symbol: str, quote: dict[str, Any] | No
     if price <= 0:
         return
     today_iso = now_bst.date().isoformat()
-    minute_iso = now_bst.strftime("%Y-%m-%dT%H:%M:00+06:00")
+    minute_iso = now_bst.strftime(f"%Y-%m-%dT%H:%M:00{MARKET_UTC_OFFSET_ISO}")
     cum_vol = max(0.0, _parse_float(quote.get("volume")))
     key = (exchange.upper(), symbol.strip().upper())
 
@@ -2397,7 +2413,7 @@ def _is_verified_quote_for_session(
     """
     Returns True only when a quote is verified from a live/closing exchange sync
     within the active Asia/Dhaka session window, or belongs to the active locked
-    2:35 PM BST cycle (never unverified stale static data).
+    post-market BST cycle (never unverified stale static data).
     """
     if not quote or _parse_float(quote.get("close") or quote.get("ltp")) <= 0:
         return False
@@ -2849,8 +2865,8 @@ async def lifespan(_app: FastAPI):
                 cycle_key = get_market_cycle_key(now_bst)
                 minutes = now_bst.hour * 60 + now_bst.minute
                 is_closing_lock_window = (
-                    now_bst.weekday() in {6, 0, 1, 2, 3}
-                    and (870 <= minutes <= 890)  # 2:30 PM – 2:50 PM BST settlement & 2:35 PM lock
+                    now_bst.weekday() in TRADING_WEEKDAYS_PY
+                    and (POST_CLOSE_MINUTES <= minutes <= POST_MARKET_READY_MINUTES + 15)
                 )
                 needs_lock_sync = is_closing_lock_window and last_locked_cycle != cycle_key
                 should_refresh = first_run or session["is_live"] or needs_lock_sync
@@ -2862,28 +2878,38 @@ async def lifespan(_app: FastAPI):
                     await refresh_warm_symbol_lookup(force=first_run or session["is_live"] or needs_lock_sync)
                     await get_live_ticker()
                     await compute_daily_top_picks(force_refresh=needs_lock_sync)
-                    if is_closing_lock_window and minutes >= 875:
+                    if is_closing_lock_window and minutes >= POST_MARKET_READY_MINUTES:
                         last_locked_cycle = cycle_key
                 first_run = False
             except Exception as exc:
                 logger.warning("Prewarm task iteration failed: %s", exc)
 
-            # Strict Asia/Dhaka schedule:
-            # - Sun–Thu 10:00 AM–2:30 PM BST: 3-minute live refresh (within 2–5 min cache)
-            # - Wake right at 2:35 PM BST (14:35) Sun–Thu to lock closing prices
-            # - Off-market / Fri–Sat weekend lock: keep Thursday 2:35 PM data locked
+            # Strict Asia/Dhaka schedule (derived from market_schedule.py):
+            # - Sun–Thu 10:00 AM–2:20 PM regular & 2:20 PM–2:30 PM post-closing BST: 3-minute live refresh
+            # - Wake right at POST_MARKET_READY_BST (14:40 BST) Sun–Thu to lock final closing prices
+            # - Off-market / Fri–Sat weekend lock: keep Thursday closing data locked
             now_after = get_bst_now()
             session_after = get_bd_market_session(now_after)
             sleep_sec = 180 if session_after["is_live"] else 600
-            if now_after.weekday() in {6, 0, 1, 2, 3}:
-                target_235 = now_after.replace(hour=14, minute=35, second=0, microsecond=0)
-                secs_to_235 = (target_235 - now_after).total_seconds()
-                if 5 < secs_to_235 < sleep_sec:
-                    sleep_sec = int(secs_to_235) + 2
-                target_1000 = now_after.replace(hour=10, minute=0, second=0, microsecond=0)
-                secs_to_1000 = (target_1000 - now_after).total_seconds()
-                if 5 < secs_to_1000 < sleep_sec:
-                    sleep_sec = int(secs_to_1000)
+            if now_after.weekday() in TRADING_WEEKDAYS_PY:
+                target_ready = now_after.replace(
+                    hour=POST_MARKET_READY_HOUR,
+                    minute=POST_MARKET_READY_MINUTE,
+                    second=0,
+                    microsecond=0,
+                )
+                secs_to_ready = (target_ready - now_after).total_seconds()
+                if 5 < secs_to_ready < sleep_sec:
+                    sleep_sec = int(secs_to_ready) + 2
+                target_open = now_after.replace(
+                    hour=MARKET_OPEN_HOUR,
+                    minute=MARKET_OPEN_MINUTE,
+                    second=0,
+                    microsecond=0,
+                )
+                secs_to_open = (target_open - now_after).total_seconds()
+                if 5 < secs_to_open < sleep_sec:
+                    sleep_sec = int(secs_to_open)
             await asyncio.sleep(sleep_sec)
 
     task = asyncio.create_task(prewarm_loop())

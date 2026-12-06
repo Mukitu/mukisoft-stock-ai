@@ -101,6 +101,13 @@ export interface TopPick {
 export interface MarketSessionInfo {
   is_live: boolean;
   mode: 'LIVE' | 'PRE_MARKET' | 'WEEKEND' | 'DAILY_LOCK';
+  session_phase?:
+    | 'REGULAR'
+    | 'POST_CLOSING'
+    | 'PRE_MARKET'
+    | 'POST_MARKET_BUFFER'
+    | 'WEEKEND'
+    | 'DAILY_LOCK';
   badge: string;
   headline: string;
   subtext: string;

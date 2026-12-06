@@ -1,4 +1,15 @@
 import type { MarketSessionInfo } from '../types/market';
+import {
+  MARKET_OPEN_MINUTES,
+  MARKET_SCHEDULE_LABELS,
+  MARKET_TIMEZONE,
+  MARKET_UTC_OFFSET_HOURS,
+  POST_CLOSE_MINUTES,
+  POST_MARKET_READY_MINUTES,
+  POST_MARKET_READY_STAMP,
+  REGULAR_CLOSE_MINUTES,
+  TRADING_DAYS,
+} from '../config/marketSchedule';
 
 const DHAKA_WEEKDAY_MAP: Record<string, number> = {
   Sun: 0,
@@ -22,10 +33,23 @@ interface DhakaParts {
   second: number; // 0..59
 }
 
+function getDhakaPartsFallback(baseDate: Date): DhakaParts {
+  const shifted = new Date(baseDate.getTime() + MARKET_UTC_OFFSET_HOURS * 3_600_000);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+    weekday: shifted.getUTCDay(),
+    hour: shifted.getUTCHours(),
+    minute: shifted.getUTCMinutes(),
+    second: shifted.getUTCSeconds(),
+  };
+}
+
 function getDhakaParts(baseDate: Date = new Date()): DhakaParts {
   try {
     const fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Asia/Dhaka',
+      timeZone: MARKET_TIMEZONE,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -40,34 +64,35 @@ function getDhakaParts(baseDate: Date = new Date()): DhakaParts {
     for (const p of parts) {
       map[p.type] = p.value;
     }
-    const rawHour = Number(map.hour ?? 0);
+    const fallback = getDhakaPartsFallback(baseDate);
+    const rawHour = Number(map.hour ?? fallback.hour);
     return {
-      year: Number(map.year ?? 2026),
-      month: Number(map.month ?? 1),
-      day: Number(map.day ?? 1),
-      weekday: DHAKA_WEEKDAY_MAP[map.weekday ?? 'Sun'] ?? 0,
+      year: Number(map.year ?? fallback.year),
+      month: Number(map.month ?? fallback.month),
+      day: Number(map.day ?? fallback.day),
+      weekday: DHAKA_WEEKDAY_MAP[map.weekday ?? ''] ?? fallback.weekday,
       hour: rawHour === 24 ? 0 : rawHour,
-      minute: Number(map.minute ?? 0),
-      second: Number(map.second ?? 0),
+      minute: Number(map.minute ?? fallback.minute),
+      second: Number(map.second ?? fallback.second),
     };
   } catch {
-    const utcMs = baseDate.getTime() + baseDate.getTimezoneOffset() * 60_000;
-    const d = new Date(utcMs + 6 * 3_600_000);
-    return {
-      year: d.getFullYear(),
-      month: d.getMonth() + 1,
-      day: d.getDate(),
-      weekday: d.getDay(),
-      hour: d.getHours(),
-      minute: d.getMinutes(),
-      second: d.getSeconds(),
-    };
+    return getDhakaPartsFallback(baseDate);
   }
 }
 
 export function getBstDate(baseDate: Date = new Date()): Date {
   const p = getDhakaParts(baseDate);
   return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, 0);
+}
+
+export function getDhakaIsoDate(baseDate: Date = new Date()): string {
+  const p = getDhakaParts(baseDate);
+  return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+}
+
+export function getDhakaMinutes(baseDate: Date = new Date()): number {
+  const p = getDhakaParts(baseDate);
+  return p.hour * 60 + p.minute;
 }
 
 export function formatBstTimestamp(baseDate: Date = new Date()): string {
@@ -92,10 +117,10 @@ export function formatBstClock(baseDate: Date = new Date()): string {
 }
 
 /**
- * Returns YYYY-MM-DD of the latest locked 2:35 PM BST trading session in Asia/Dhaka:
- * - Sun–Thu >= 14:35 BST: today
- * - Mon–Thu < 14:35 BST: previous day
- * - Fri, Sat, and Sun < 14:35 BST: Thursday
+ * Returns YYYY-MM-DD of the latest locked post-market closing session in Asia/Dhaka:
+ * - Sun–Thu >= POST_MARKET_READY_BST (14:40): today
+ * - Mon–Thu < POST_MARKET_READY_BST: previous day
+ * - Fri, Sat, and Sun < POST_MARKET_READY_BST: Thursday
  */
 export function getLockedTradingDateBst(baseDate: Date = new Date()): string {
   const p = getDhakaParts(baseDate);
@@ -106,9 +131,9 @@ export function getLockedTradingDateBst(baseDate: Date = new Date()): string {
     d.setUTCDate(d.getUTCDate() - 1);
   } else if (p.weekday === 6) {
     d.setUTCDate(d.getUTCDate() - 2);
-  } else if (p.weekday === 0 && mins < 875) {
+  } else if (p.weekday === 0 && mins < POST_MARKET_READY_MINUTES) {
     d.setUTCDate(d.getUTCDate() - 3);
-  } else if (p.weekday >= 1 && p.weekday <= 4 && mins < 875) {
+  } else if (p.weekday >= 1 && p.weekday <= 4 && mins < POST_MARKET_READY_MINUTES) {
     d.setUTCDate(d.getUTCDate() - 1);
   }
 
@@ -119,50 +144,84 @@ export function getLockedTradingDateBst(baseDate: Date = new Date()): string {
 }
 
 export function getBstCycleStamp(baseDate: Date = new Date()): string {
-  return `${getLockedTradingDateBst(baseDate)}_1435BST`;
+  return `${getLockedTradingDateBst(baseDate)}_${POST_MARKET_READY_STAMP}`;
 }
 
 export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionInfo {
   const p = getDhakaParts(baseDate);
   const day = p.weekday; // 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
   const mins = p.hour * 60 + p.minute;
-  const isTradingDay = day >= 0 && day <= 4;
+  const isTradingDay = TRADING_DAYS.includes(day);
   const bdTime = formatBstTimestamp(baseDate);
 
-  // Live window: Sun–Thu 10:00 AM – 2:30 PM BST (600..869 mins)
-  if (isTradingDay && mins >= 600 && mins < 870) {
+  // Regular live trading window: Sun–Thu 10:00 AM – 2:20 PM BST
+  if (isTradingDay && mins >= MARKET_OPEN_MINUTES && mins < REGULAR_CLOSE_MINUTES) {
     return {
       is_live: true,
       mode: 'LIVE',
+      session_phase: 'REGULAR',
       cardTiming: 'রিয়েল-টাইম টেকনিক্যাল পর্যবেক্ষণ (Live)',
-      badge: 'লাইভ মার্কেট সেশন চলছে (১০:০০ AM - ২:৩০ PM BST)',
+      badge: `লাইভ মার্কেট সেশন চলছে (${MARKET_SCHEDULE_LABELS.regularRangeBn} · পোস্ট-ক্লোজিং ${MARKET_SCHEDULE_LABELS.postClosingShortBn})`,
       headline: 'লাইভ AI টেকনিক্যাল র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
-      subtext: 'রিয়েল-টাইম বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ',
+      subtext:
+        'রিয়েল-টাইম বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ',
       bd_time: bdTime,
     };
   }
 
-  // Weekend lock: Thursday 2:35 PM BST through Friday & Saturday
-  if (day === 5 || day === 6 || (day === 4 && mins >= 875)) {
+  // Post-closing trading window: Sun–Thu 2:20 PM – 2:30 PM BST
+  if (isTradingDay && mins >= REGULAR_CLOSE_MINUTES && mins < POST_CLOSE_MINUTES) {
+    return {
+      is_live: true,
+      mode: 'LIVE',
+      session_phase: 'POST_CLOSING',
+      cardTiming: 'পোস্ট-ক্লোজিং সেশন পর্যবেক্ষণ (Post-Closing)',
+      badge: `পোস্ট-ক্লোজিং সেশন চলছে (${MARKET_SCHEDULE_LABELS.postClosingRangeBn} · মূল সেশন ${MARKET_SCHEDULE_LABELS.regularRangeBn})`,
+      headline: 'লাইভ AI টেকনিক্যাল র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
+      subtext:
+        'পোস্ট-ক্লোজিং বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ',
+      bd_time: bdTime,
+    };
+  }
+
+  // Weekend lock: Thursday post-market ready (2:40 PM BST) through Friday & Saturday
+  if (day === 5 || day === 6 || (day === 4 && mins >= POST_MARKET_READY_MINUTES)) {
     return {
       is_live: false,
       mode: 'WEEKEND',
-      cardTiming: 'বৃহস্পতিবার ২:৩৫ PM ক্লোজিং ডেটা লকড',
-      badge: 'সাপ্তাহিক মার্কেট বন্ধ - বৃহস্পতিবার ২:৩৫ PM ক্লোজিং ডেটা লকড · পরবর্তী সেশন রবিবার সকাল ১০:০০টা',
+      session_phase: 'WEEKEND',
+      cardTiming: `বৃহস্পতিবার ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} ক্লোজিং ডেটা লকড`,
+      badge: `সাপ্তাহিক মার্কেট বন্ধ - বৃহস্পতিবার ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} ক্লোজিং ডেটা লকড · পরবর্তী সেশন রবিবার সকাল ${MARKET_SCHEDULE_LABELS.openClockBn}টা`,
       headline: 'সাপ্তাহিক AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
-      subtext: 'বৃহস্পতিবারের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর বিশ্লেষণে চিহ্নিত রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ তালিকা',
+      subtext:
+        'বৃহস্পতিবারের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর বিশ্লেষণে চিহ্নিত রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ তালিকা',
       bd_time: bdTime,
     };
   }
 
-  if (isTradingDay && mins < 600) {
+  if (isTradingDay && mins < MARKET_OPEN_MINUTES) {
     return {
       is_live: false,
       mode: 'PRE_MARKET',
-      cardTiming: 'পূর্ববর্তী ২:৩৫ PM BST ক্লোজিং ডেটা লকড',
-      badge: 'প্রি-মার্কেট প্রস্তুতি · আজ সকাল ১০:০০টায় লেনদেন শুরু',
+      session_phase: 'PRE_MARKET',
+      cardTiming: `পূর্ববর্তী ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST ক্লোজিং ডেটা লকড`,
+      badge: `প্রি-মার্কেট প্রস্তুতি · আজ সকাল ${MARKET_SCHEDULE_LABELS.openClockBn}টায় লেনদেন শুরু (${MARKET_SCHEDULE_LABELS.regularRangeBn})`,
       headline: 'প্রি-মার্কেট AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
-      subtext: 'সর্বশেষ ২:৩৫ PM BST ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক টেকনিক্যাল তালিকা',
+      subtext: `সর্বশেষ ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক টেকনিক্যাল তালিকা`,
+      bd_time: bdTime,
+    };
+  }
+
+  // Post-close final data settlement buffer: Sun–Thu 2:30 PM – 2:40 PM BST
+  if (isTradingDay && mins >= POST_CLOSE_MINUTES && mins < POST_MARKET_READY_MINUTES) {
+    return {
+      is_live: false,
+      mode: 'DAILY_LOCK',
+      session_phase: 'POST_MARKET_BUFFER',
+      cardTiming: `পোস্ট-ক্লোজিং সমাপ্ত · ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST-এ ডেটা লক হবে`,
+      badge: `মার্কেট বন্ধ (${MARKET_SCHEDULE_LABELS.postCloseBn}) · চূড়ান্ত ক্লোজিং ডেটা ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST-এ লক হবে`,
+      headline: 'ডেইলি AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
+      subtext: `পোস্ট-ক্লোজিং (${MARKET_SCHEDULE_LABELS.postClosingRangeBn}) পরবর্তী সর্বশেষ ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক টেকনিক্যাল তালিকা`,
       bd_time: bdTime,
     };
   }
@@ -170,8 +229,9 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
   return {
     is_live: false,
     mode: 'DAILY_LOCK',
-    cardTiming: 'সর্বশেষ ২:৩৫ PM BST ক্লোজিং বিশ্লেষণ লকড',
-    badge: 'মার্কেট বন্ধ - সর্বশেষ ২:৩৫ PM ক্লোজিং ডেটা লকড · পরবর্তী সেশন সকাল ১০:০০টা BST',
+    session_phase: 'DAILY_LOCK',
+    cardTiming: `সর্বশেষ ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST ক্লোজিং বিশ্লেষণ লকড`,
+    badge: `মার্কেট বন্ধ - সর্বশেষ ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} ক্লোজিং ডেটা লকড · পরবর্তী সেশন সকাল ${MARKET_SCHEDULE_LABELS.openClockBn}টা BST`,
     headline: 'ডেইলি AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
     subtext: 'আজকের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক টেকনিক্যাল তালিকা',
     bd_time: bdTime,

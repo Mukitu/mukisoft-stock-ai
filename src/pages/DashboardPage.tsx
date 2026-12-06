@@ -40,6 +40,7 @@ import {
   verifyActiveSubscriberSession,
 } from '../services/bdappsService';
 import { useTopPicks } from '../hooks/useMarketQueries';
+import { MARKET_SCHEDULE_LABELS, MARKET_TIMEZONE } from '../config/marketSchedule';
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
 import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
 import {
@@ -54,7 +55,7 @@ interface DashboardLocationState {
 function formatVerifiedTimestamp(ts: number): string {
   try {
     return new Intl.DateTimeFormat('bn-BD', {
-      timeZone: 'Asia/Dhaka',
+      timeZone: MARKET_TIMEZONE,
       year: 'numeric',
       month: 'short',
       day: '2-digit',
@@ -483,7 +484,7 @@ export function DashboardPage() {
               </div>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md tabular-nums">
                 <Clock className="w-3 h-3 text-slate-400" />
-                <span>{picksData?.generated_at_bst || '২:৩৫ PM BST'}</span>
+                <span>{picksData?.generated_at_bst || `${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST`}</span>
               </span>
             </div>
 

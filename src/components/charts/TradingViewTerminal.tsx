@@ -9,6 +9,7 @@ import {
   type Time,
 } from 'lightweight-charts';
 import type { OhlcvPoint, TerminalTimeframe } from '../../types/market';
+import { MARKET_TIMEZONE } from '../../config/marketSchedule';
 import { computeProChartIndicators } from '../../utils/quantConsensus';
 
 export interface TerminalIndicatorToggles {
@@ -20,7 +21,7 @@ export interface TerminalIndicatorToggles {
 }
 
 const DHAKA_CROSSHAIR_FMT = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Asia/Dhaka',
+  timeZone: MARKET_TIMEZONE,
   day: '2-digit',
   month: 'short',
   hour: '2-digit',
@@ -29,14 +30,14 @@ const DHAKA_CROSSHAIR_FMT = new Intl.DateTimeFormat('en-GB', {
 });
 
 const DHAKA_TIME_TICK_FMT = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Asia/Dhaka',
+  timeZone: MARKET_TIMEZONE,
   hour: '2-digit',
   minute: '2-digit',
   hour12: false,
 });
 
 const DHAKA_DAY_TICK_FMT = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Asia/Dhaka',
+  timeZone: MARKET_TIMEZONE,
   day: '2-digit',
   month: 'short',
 });
