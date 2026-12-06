@@ -8,7 +8,12 @@ from __future__ import annotations
 import datetime as dt
 import os
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+try:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+except ImportError:  # Python < 3.9 fallback
+    ZoneInfo = None  # type: ignore[assignment,misc]
+    ZoneInfoNotFoundError = Exception  # type: ignore[assignment,misc]
 
 MARKET_TIMEZONE = os.getenv("MARKET_TIMEZONE", "Asia/Dhaka").strip() or "Asia/Dhaka"
 MARKET_UTC_OFFSET_HOURS = 6
@@ -83,9 +88,12 @@ OPEN_CLOCK_BN = format_bst_clock_bn(MARKET_OPEN_HOUR, MARKET_OPEN_MINUTE)
 REGULAR_CLOSE_CLOCK_BN = format_bst_clock_bn(REGULAR_CLOSE_HOUR, REGULAR_CLOSE_MINUTE)
 POST_CLOSE_CLOCK_BN = format_bst_clock_bn(POST_CLOSE_HOUR, POST_CLOSE_MINUTE)
 
-try:
-    DHAKA_TZ: dt.tzinfo = ZoneInfo(MARKET_TIMEZONE)
-except ZoneInfoNotFoundError:
+if ZoneInfo is not None:
+    try:
+        DHAKA_TZ: dt.tzinfo = ZoneInfo(MARKET_TIMEZONE)
+    except ZoneInfoNotFoundError:
+        DHAKA_TZ = dt.timezone(dt.timedelta(hours=MARKET_UTC_OFFSET_HOURS))
+else:
     DHAKA_TZ = dt.timezone(dt.timedelta(hours=MARKET_UTC_OFFSET_HOURS))
 
 
@@ -101,7 +109,12 @@ def get_locked_trading_date(now: dt.datetime | None = None) -> dt.date:
     - Mon–Thu < POST_MARKET_READY_BST: holds previous trading day's closing lock
     - Fri, Sat, and Sun < POST_MARKET_READY_BST: keeps Thursday closing data locked
     """
-    current = (now.astimezone(DHAKA_TZ) if now is not None and now.tzinfo is not None else now) or get_bst_now()
+    if now is None:
+        current = get_bst_now()
+    elif now.tzinfo is not None:
+        current = now.astimezone(DHAKA_TZ)
+    else:
+        current = now
     weekday = current.weekday()  # Mon=0 .. Thu=3, Fri=4, Sat=5, Sun=6
     minutes = current.hour * 60 + current.minute
 
@@ -124,7 +137,12 @@ def get_market_cycle_key(now: dt.datetime | None = None) -> str:
 
 def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
     """Strict Asia/Dhaka (UTC+6) DSE/CSE session schedule derived from central constants."""
-    bd_now = (now.astimezone(DHAKA_TZ) if now is not None and now.tzinfo is not None else now) or get_bst_now()
+    if now is None:
+        bd_now = get_bst_now()
+    elif now.tzinfo is not None:
+        bd_now = now.astimezone(DHAKA_TZ)
+    else:
+        bd_now = now
     weekday = bd_now.weekday()  # Mon=0 .. Fri=4, Sat=5, Sun=6
     minutes = bd_now.hour * 60 + bd_now.minute
     is_trading_day = weekday in TRADING_WEEKDAYS_PY

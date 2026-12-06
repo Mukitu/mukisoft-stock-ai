@@ -23,14 +23,16 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 
-try:
-    from backend.market_schedule import (
+if __package__:
+    from .market_schedule import (
         DHAKA_TZ,
         MARKET_OPEN_BST,
         MARKET_OPEN_HOUR,
         MARKET_OPEN_MINUTE,
         MARKET_OPEN_MINUTES,
         MARKET_TIMEZONE,
+        MARKET_UTC_OFFSET_HOURS,
+        MARKET_UTC_OFFSET_ISO,
         POST_CLOSE_BST,
         POST_CLOSE_HOUR,
         POST_CLOSE_MINUTE,
@@ -50,7 +52,7 @@ try:
         get_locked_trading_date,
         get_market_cycle_key,
     )
-except ImportError:
+else:
     from market_schedule import (
         DHAKA_TZ,
         MARKET_OPEN_BST,
@@ -58,6 +60,8 @@ except ImportError:
         MARKET_OPEN_MINUTE,
         MARKET_OPEN_MINUTES,
         MARKET_TIMEZONE,
+        MARKET_UTC_OFFSET_HOURS,
+        MARKET_UTC_OFFSET_ISO,
         POST_CLOSE_BST,
         POST_CLOSE_HOUR,
         POST_CLOSE_MINUTE,

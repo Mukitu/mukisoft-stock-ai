@@ -54,32 +54,34 @@ except Exception as exc:
     get_current_trade_data = None  # type: ignore[assignment]
     get_market_info = None  # type: ignore[assignment]
 
-try:
-    from backend.quant_engine import (
+if __package__:
+    from .market_schedule import (
         MARKET_OPEN_HOUR,
         MARKET_OPEN_MINUTE,
         MARKET_UTC_OFFSET_ISO,
-        MIN_STRONG_BUY_PRICE,
-        MIN_STRONG_BUY_VOTES,
         POST_CLOSE_MINUTES,
         POST_MARKET_READY_HOUR,
         POST_MARKET_READY_MINUTE,
         POST_MARKET_READY_MINUTES,
-        TOP_PICKS_LIMIT,
         TRADING_WEEKDAYS_PY,
-        analyze_ohlcv_dataframe,
-        build_manual_ohlcv_frame,
-        build_top_pick_entry,
-        compute_real_buy_score,
         get_bd_market_session,
         get_bst_now,
         get_locked_trading_date,
         get_market_cycle_key,
+    )
+    from .quant_engine import (
+        MIN_STRONG_BUY_PRICE,
+        MIN_STRONG_BUY_VOTES,
+        TOP_PICKS_LIMIT,
+        analyze_ohlcv_dataframe,
+        build_manual_ohlcv_frame,
+        build_top_pick_entry,
+        compute_real_buy_score,
         is_genuine_strong_bullish,
         rank_active_market_candidates,
         select_genuine_top_picks,
     )
-    from backend.quota_store import (
+    from .quota_store import (
         FREE_QUOTA_LIMIT,
         check_and_consume_quota,
         claim_subscriber_session_record,
@@ -89,27 +91,29 @@ try:
         revoke_subscriber_session_record,
         verify_subscriber_session_record,
     )
-except ImportError:
-    from quant_engine import (
+else:
+    from market_schedule import (
         MARKET_OPEN_HOUR,
         MARKET_OPEN_MINUTE,
         MARKET_UTC_OFFSET_ISO,
-        MIN_STRONG_BUY_PRICE,
-        MIN_STRONG_BUY_VOTES,
         POST_CLOSE_MINUTES,
         POST_MARKET_READY_HOUR,
         POST_MARKET_READY_MINUTE,
         POST_MARKET_READY_MINUTES,
-        TOP_PICKS_LIMIT,
         TRADING_WEEKDAYS_PY,
-        analyze_ohlcv_dataframe,
-        build_manual_ohlcv_frame,
-        build_top_pick_entry,
-        compute_real_buy_score,
         get_bd_market_session,
         get_bst_now,
         get_locked_trading_date,
         get_market_cycle_key,
+    )
+    from quant_engine import (
+        MIN_STRONG_BUY_PRICE,
+        MIN_STRONG_BUY_VOTES,
+        TOP_PICKS_LIMIT,
+        analyze_ohlcv_dataframe,
+        build_manual_ohlcv_frame,
+        build_top_pick_entry,
+        compute_real_buy_score,
         is_genuine_strong_bullish,
         rank_active_market_candidates,
         select_genuine_top_picks,
