@@ -50,7 +50,7 @@ export function HomePage() {
     markSubscribed,
   } = useFreeQuota();
   const { data: picksData, isLoading, isFetching, refetch } = useTopPicks();
-  const picks: TopPick[] = (picksData?.picks || []).slice(0, 9);
+  const picks: TopPick[] = picksData?.picks || [];
   const lockedCount = Math.max(0, picks.length - 2);
   const isLiveUnavailable = Boolean(picksData?.live_unavailable);
 
@@ -254,12 +254,20 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* 9-Card Daily Strong Bullish Radar (2 Free + Up to 7 Locked Until Subscribed) */}
+      {/* Dynamic Daily Strong Bullish Radar (2 Free + Remaining Locked Until Subscribed) */}
       <section className="py-12 sm:py-16 bg-slate-50 border-b border-slate-200 w-full max-w-full overflow-x-hidden">
         <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 min-w-0">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 sm:mb-10 min-w-0">
             <div className="space-y-1.5 min-w-0">
-              <div className="text-xs font-semibold text-emerald-700">{session.badge}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-emerald-700">{session.badge}</span>
+                {picks.length > 0 && (
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100/80 text-emerald-900 border border-emerald-200">
+                    আজকের {toBanglaDigits(picks.length)}টি হাই-অ্যাকুরেসি সিগন্যাল
+                    {!isSubscribed && lockedCount > 0 ? ` · ${toBanglaDigits(lockedCount)}টি লকড` : ''}
+                  </span>
+                )}
+              </div>
               <h2 className="text-xl sm:text-3xl font-bold text-slate-900 tracking-tight">
                 {session.headline}
               </h2>
@@ -353,7 +361,7 @@ export function HomePage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 w-full min-w-0">
-              {picks.slice(0, 9).map((item, idx) => {
+              {picks.map((item, idx) => {
                 const sectorLabel = findSectorBySymbol(item.symbol);
                 const isPositive = item.change_pct >= 0;
                 const isLocked = !isSubscribed && idx >= 2;
@@ -606,6 +614,7 @@ export function HomePage() {
         isOpen={!isSubscribed && paywallOpen}
         resetInSeconds={liveResetSeconds}
         requestedSymbol={pendingSearch?.symbol}
+        totalSignalsCount={picks.length}
         onClose={() => setPaywallOpen(false)}
         onSubscribed={handleModalSubscribed}
       />

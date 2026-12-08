@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Exchange, ManualStockPayload, StockAnalysis } from '../types/market';
+import type { Exchange, ManualStockPayload, StockAnalysis, TopPicksResponse } from '../types/market';
 import {
   DataUnavailableError,
   StockNotFoundError,
@@ -16,6 +16,7 @@ import {
   getEdgeCachedStockAnalysisSync,
   readCachedMarketLive,
   readCachedTopPicks,
+  shouldAdoptLiveTopPicks,
 } from '../services/apiClient';
 import { getBDMarketSession } from '../utils/bdMarketSession';
 import { QuotaExceededError } from '../services/quotaService';
@@ -70,12 +71,15 @@ export function useTopPicks() {
     retryDelay: 1_500,
   });
 
-  // Simultaneously upgrade Top 9 Setups from synchronized backend /api/daily-picks
+  // Simultaneously upgrade qualifying setups from synchronized backend /api/daily-picks
+  // only when Render has a newer trading_date or a later same-day timestamp with >= picks
   useEffect(() => {
     let active = true;
     void fetchLiveTopPicksFromApi(20_000).then((liveResult) => {
       if (active && liveResult && liveResult.picks.length > 0) {
-        queryClient.setQueryData(queryKey, liveResult);
+        queryClient.setQueryData<TopPicksResponse | undefined>(queryKey, (prev) =>
+          shouldAdoptLiveTopPicks(prev, liveResult) ? liveResult : prev
+        );
       }
     });
     return () => {
@@ -87,8 +91,11 @@ export function useTopPicks() {
   const refetchLive = async () => {
     const liveResult = await fetchLiveTopPicksFromApi(20_000);
     if (liveResult && liveResult.picks.length > 0) {
-      queryClient.setQueryData(queryKey, liveResult);
-      return liveResult;
+      const current = queryClient.getQueryData<TopPicksResponse>(queryKey);
+      if (shouldAdoptLiveTopPicks(current, liveResult)) {
+        queryClient.setQueryData(queryKey, liveResult);
+        return liveResult;
+      }
     }
     return query.refetch();
   };

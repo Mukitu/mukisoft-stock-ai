@@ -127,7 +127,7 @@ function resolveRealTimeBullVotes(p: Partial<TopPick>, price: number, changePct:
 /**
  * Strictly validates that every VIP Buy Radar pick comes from verified real-time
  * XGBoost + technical consensus scoring (never forced Hold/Neutral/Bearish/Sideways,
- * never overbought RSI > 72 or downtrend RSI < 42, and strictly ordered strongest first up to 9).
+ * never overbought RSI > 72 or downtrend RSI < 42, and strictly ordered strongest first).
  */
 function sanitizeVerifiedTopPicks(rawPicks: unknown): TopPick[] {
   if (!Array.isArray(rawPicks)) return [];
@@ -213,7 +213,7 @@ function sanitizeVerifiedTopPicks(rawPicks: unknown): TopPick[] {
     return b.buy_score - a.buy_score;
   });
 
-  return valid.slice(0, 9);
+  return valid;
 }
 
 export const MARKET_LIVE_CACHE_KEY = 'ms_market_live_cache_v2';
@@ -422,6 +422,7 @@ export async function getEdgeCachedStockAnalysisFallback(
 
 async function loadLockedDailySnapshot(): Promise<{
   generated_at_bst: string;
+  trading_date: string;
   picks: TopPick[];
 } | null> {
   const lockedDate = getLockedTradingDateBst();
@@ -433,6 +434,7 @@ async function loadLockedDailySnapshot(): Promise<{
   ) {
     return {
       generated_at_bst: marketSnap.generated_at_bst,
+      trading_date: String(marketSnap.trading_date || lockedDate).slice(0, 10),
       picks: marketSnap.picks,
     };
   }
@@ -456,6 +458,7 @@ async function loadLockedDailySnapshot(): Promise<{
     if (verified.length === 0) return null;
     return {
       generated_at_bst: String(json.generated_at_bst),
+      trading_date: cycleDate,
       picks: verified,
     };
   } catch {
@@ -598,6 +601,66 @@ export async function fetchMarketLive(): Promise<MarketLiveTicker> {
   };
 }
 
+const MONTH_INDEX_MAP: Record<string, number> = {
+  jan: 0,
+  feb: 1,
+  mar: 2,
+  apr: 3,
+  may: 4,
+  jun: 5,
+  jul: 6,
+  aug: 7,
+  sep: 8,
+  oct: 9,
+  nov: 10,
+  dec: 11,
+};
+
+export function parseBstTimestampMs(label?: string): number {
+  if (!label) return 0;
+  const cleaned = String(label).replace(/\s*BST\s*$/i, '').trim();
+  const match = cleaned.match(/^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4}),\s*(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (match) {
+    const day = Number(match[1]);
+    const month = MONTH_INDEX_MAP[match[2].toLowerCase()];
+    const year = Number(match[3]);
+    let hour = Number(match[4]) % 12;
+    if (match[6].toUpperCase() === 'PM') hour += 12;
+    const minute = Number(match[5]);
+    if (month !== undefined) {
+      return Date.UTC(year, month, day, hour, minute);
+    }
+  }
+  const fallback = Date.parse(cleaned);
+  return Number.isFinite(fallback) ? fallback : 0;
+}
+
+export function shouldAdoptLiveTopPicks(
+  currentData: TopPicksResponse | undefined,
+  liveResult: TopPicksResponse
+): boolean {
+  if (!liveResult || liveResult.picks.length === 0) return false;
+  if (!currentData || currentData.picks.length === 0) return true;
+
+  const currentDate = String(currentData.trading_date || '').slice(0, 10);
+  const liveDate = String(liveResult.trading_date || '').slice(0, 10);
+
+  if (currentDate && liveDate) {
+    if (liveDate > currentDate) return true;
+    if (liveDate < currentDate) return false;
+    const currentTs = parseBstTimestampMs(currentData.generated_at_bst);
+    const liveTs = parseBstTimestampMs(liveResult.generated_at_bst);
+    return liveTs > currentTs && liveResult.picks.length >= currentData.picks.length;
+  }
+
+  const currentTs = parseBstTimestampMs(currentData.generated_at_bst);
+  const liveTs = parseBstTimestampMs(liveResult.generated_at_bst);
+  if (liveDate && !currentDate) {
+    return liveTs >= currentTs && liveResult.picks.length >= currentData.picks.length;
+  }
+  return liveTs > currentTs && liveResult.picks.length >= currentData.picks.length;
+}
+
 export const TOP_PICKS_CACHE_KEY = 'ms_top_picks_cache_v3';
 
 export function readCachedTopPicks(): TopPicksResponse | null {
@@ -610,6 +673,7 @@ export function readCachedTopPicks(): TopPicksResponse | null {
     if (verified.length === 0) return null;
     return {
       generated_at_bst: String(parsed.generated_at_bst || getBDMarketSession().bd_time),
+      trading_date: parsed.trading_date ? String(parsed.trading_date).slice(0, 10) : undefined,
       source: parsed.source === 'live_api' ? 'live_api' : 'daily_snapshot',
       live_unavailable: false,
       picks: verified,
@@ -637,15 +701,20 @@ export async function fetchLiveTopPicksFromApi(timeoutMs = API_TIMEOUT_MS): Prom
       const data = await res.json();
       const verified = sanitizeVerifiedTopPicks(data?.picks);
       if (verified.length > 0) {
+        const rawDate = String(data?.trading_date || data?.cycle_date || '').slice(0, 10);
         const result: TopPicksResponse = {
           generated_at_bst: String(
             data?.generated_at_bst || data?.session?.bd_time || session.bd_time
           ),
+          trading_date: rawDate || undefined,
           source: 'live_api',
           live_unavailable: false,
           picks: verified,
         };
-        saveCachedTopPicks(result);
+        const existing = readCachedTopPicks();
+        if (!existing || shouldAdoptLiveTopPicks(existing, result)) {
+          saveCachedTopPicks(result);
+        }
         return result;
       }
     } catch {
@@ -671,6 +740,7 @@ export async function fetchTopPicks(preferLive = false): Promise<TopPicksRespons
   if (snapshot && snapshot.picks.length > 0) {
     const out: TopPicksResponse = {
       generated_at_bst: snapshot.generated_at_bst,
+      trading_date: snapshot.trading_date,
       source: 'daily_snapshot',
       live_unavailable: false,
       picks: snapshot.picks,

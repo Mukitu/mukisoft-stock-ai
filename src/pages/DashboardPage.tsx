@@ -85,7 +85,7 @@ export function DashboardPage() {
   const [unsubError, setUnsubError] = useState<string | null>(null);
 
   const { data: picksData } = useTopPicks();
-  const picks = (picksData?.picks || []).slice(0, 9);
+  const picks = picksData?.picks || [];
 
   const runServerRecheck = useCallback(
     async (currentSession: BdappsSession, manualTrigger = false) => {
@@ -479,7 +479,9 @@ export function DashboardPage() {
                   <Activity className="w-4 h-4" />
                 </div>
                 <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                  আজকের Top {toBanglaDigits(picks.length || 9)} VIP Strong Bullish Setup
+                  {picks.length > 0
+                    ? `আজকের ${toBanglaDigits(picks.length)}টি হাই-অ্যাকুরেসি VIP সিগন্যাল`
+                    : 'আজকের VIP Strong Bullish Setup'}
                 </h2>
               </div>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md tabular-nums">
@@ -492,7 +494,7 @@ export function DashboardPage() {
 
             {picks.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {picks.slice(0, 9).map((pick, idx) => {
+                {picks.map((pick, idx) => {
                   const totalVotes = pick.total_votes || 20;
                   const votePct = Math.min(100, Math.max(0, (pick.bull_votes / totalVotes) * 100));
                   const upsidePct =

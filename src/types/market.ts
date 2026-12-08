@@ -126,6 +126,7 @@ export interface MarketLiveTicker {
 
 export interface TopPicksResponse {
   generated_at_bst: string;
+  trading_date?: string;
   source: 'live_api' | 'daily_snapshot' | 'unavailable';
   live_unavailable?: boolean;
   picks: TopPick[];

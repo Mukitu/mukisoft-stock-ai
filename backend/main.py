@@ -2684,7 +2684,7 @@ async def _verify_candidate_90d(
 ) -> dict[str, Any] | None:
     """
     Runs the exact same fetch_and_analyze_stock() + analyze_ohlcv_dataframe() pipeline
-    used by /api/analyze and /api/market-history so VIP Top 9 cards and reports are 100% identical.
+    used by /api/analyze and /api/market-history so VIP Strong Bullish cards and reports are 100% identical.
     """
     async with sem:
         try:
@@ -2728,6 +2728,44 @@ def _build_warm_lookup_board_df() -> pd.DataFrame | None:
     return pd.DataFrame(rows) if rows else None
 
 
+def _load_best_edge_snapshot_picks(
+    target_trading_date: str,
+    cycle_key: str,
+    session: dict[str, Any],
+) -> dict[str, Any] | None:
+    """
+    Loads the fullest validated edge snapshot (public/assets/market_snapshot.json or daily_picks.json)
+    matching target_trading_date so a partial Render scan never hides genuinely qualifying stocks.
+    """
+    best_payload: dict[str, Any] | None = None
+    best_count = 0
+    for snap_name in ("market_snapshot.json", "daily_picks.json"):
+        public_snapshot = BASE_DIR.parent / "public" / "assets" / snap_name
+        if not public_snapshot.exists():
+            continue
+        try:
+            snap = json.loads(public_snapshot.read_text(encoding="utf-8"))
+            if not isinstance(snap, dict) or not snap.get("picks"):
+                continue
+            snap_date = str(snap.get("trading_date") or snap.get("cycle_date") or "").strip()[:10]
+            if not snap_date or snap_date != target_trading_date:
+                continue
+            validated = select_genuine_top_picks(snap["picks"], limit=TOP_PICKS_LIMIT)
+            if len(validated) > best_count:
+                best_count = len(validated)
+                best_payload = {
+                    "schema_version": 3,
+                    "generated_at_bst": str(snap.get("generated_at_bst") or session["bd_time"]),
+                    "trading_date": snap_date,
+                    "cycle_key": cycle_key,
+                    "session": session,
+                    "picks": validated,
+                }
+        except Exception as exc:
+            logger.warning("Read of public %s failed: %s", snap_name, exc)
+    return best_payload
+
+
 async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]:
     global _TOP_PICKS_LOCK
     if _TOP_PICKS_LOCK is None:
@@ -2735,6 +2773,14 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
 
     session = get_bd_market_session()
     cycle_key = get_market_cycle_key()
+    locked_date = get_locked_trading_date().isoformat()
+
+    def _prefer_fuller_snapshot(candidate_payload: dict[str, Any]) -> dict[str, Any]:
+        cand_date = str(candidate_payload.get("trading_date") or locked_date)[:10]
+        edge_snap = _load_best_edge_snapshot_picks(cand_date, cycle_key, session)
+        if edge_snap and len(edge_snap.get("picks") or []) > len(candidate_payload.get("picks") or []):
+            return edge_snap
+        return candidate_payload
 
     if not force_refresh:
         live_cached = cache_get("top_picks_live")
@@ -2745,7 +2791,7 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
         if not session["is_live"]:
             cached = load_persistent_picks(cycle_key)
             if cached and cached.get("picks"):
-                out = dict(cached)
+                out = _prefer_fuller_snapshot(dict(cached))
                 out["session"] = session
                 return out
 
@@ -2760,7 +2806,7 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
             if not session["is_live"]:
                 cached = load_persistent_picks(cycle_key)
                 if cached and cached.get("picks"):
-                    out = dict(cached)
+                    out = _prefer_fuller_snapshot(dict(cached))
                     out["session"] = session
                     return out
         else:
@@ -2783,7 +2829,14 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
 
         picks = select_genuine_top_picks(verified, limit=TOP_PICKS_LIMIT)
 
-        # Pre-warm /api/analyze & /api/market-history cache for the exact Top 9 symbols (with full advice)
+        # If same-day edge snapshot (full-market scan) has more genuine qualifying stocks, adopt it
+        edge_snap = _load_best_edge_snapshot_picks(locked_date, cycle_key, session)
+        generated_at_bst = get_bst_now().strftime("%d %b %Y, %I:%M %p")
+        if edge_snap and len(edge_snap["picks"]) > len(picks):
+            picks = edge_snap["picks"]
+            generated_at_bst = edge_snap["generated_at_bst"]
+
+        # Pre-warm /api/analyze & /api/market-history cache for all qualifying symbols (with full advice)
         if picks:
             async def _prewarm_pick(sym: str) -> None:
                 _TTL_CACHE.pop(f"analyze:DSE:{sym}", None)
@@ -2799,13 +2852,13 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
 
         payload = {
             "schema_version": 3,
-            "generated_at_bst": get_bst_now().strftime("%d %b %Y, %I:%M %p"),
-            "trading_date": get_locked_trading_date().isoformat(),
+            "generated_at_bst": generated_at_bst,
+            "trading_date": locked_date,
             "cycle_key": cycle_key,
             "session": session,
             "picks": picks,
         }
-        if live_df is not None and len(picks) > 0:
+        if (live_df is not None or edge_snap is not None) and len(picks) > 0:
             cache_set("top_picks_live", payload, ttl_seconds=120)
             save_persistent_picks(cycle_key, payload)
             return payload

@@ -3,11 +3,13 @@ import { Clock, Lock, X } from 'lucide-react';
 import { BdappsSubscriptionCard } from './BdappsSubscriptionCard';
 import { formatBanglaCountdownHMS } from '../../services/quotaService';
 import type { BdappsSession } from '../../services/bdappsService';
+import { toBanglaDigits } from '../../utils/quantConsensus';
 
 interface FreeQuotaPaywallModalProps {
   isOpen: boolean;
   resetInSeconds: number;
   requestedSymbol?: string | null;
+  totalSignalsCount?: number;
   onClose: () => void;
   onSubscribed: (session: BdappsSession) => void;
 }
@@ -16,6 +18,7 @@ export function FreeQuotaPaywallModal({
   isOpen,
   resetInSeconds,
   requestedSymbol,
+  totalSignalsCount,
   onClose,
   onSubscribed,
 }: FreeQuotaPaywallModalProps) {
@@ -88,7 +91,11 @@ export function FreeQuotaPaywallModal({
         {/* Scrollable Body with Subtitle & Embedded 2-Step Robi & Cirkle OTP Form */}
         <div className="p-4 sm:p-6 space-y-4 overflow-y-auto min-w-0">
           <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
-            অপেক্ষা না করে এখনই আনলিমিটেড DSE ও CSE স্টক AI টেকনিক্যাল বিশ্লেষণ ও Top ৯টি Strong Bullish Setup পর্যবেক্ষণ পেতে সাবস্ক্রাইব করুন —{' '}
+            অপেক্ষা না করে এখনই আনলিমিটেড DSE ও CSE স্টক AI টেকনিক্যাল বিশ্লেষণ ও{' '}
+            {totalSignalsCount && totalSignalsCount > 0
+              ? `আজকের ${toBanglaDigits(totalSignalsCount)}টি হাই-অ্যাকুরেসি Strong Bullish Setup`
+              : 'আজকের সকল হাই-অ্যাকুরেসি Strong Bullish Setup'}{' '}
+            পর্যবেক্ষণ পেতে সাবস্ক্রাইব করুন —{' '}
             <strong className="text-slate-900">
               মাত্র ২.৭৮ টাকা /দিন (ভ্যাট + এসডি + এসসি সহ)
             </strong>

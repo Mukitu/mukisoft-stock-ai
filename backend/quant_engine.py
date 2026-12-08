@@ -104,7 +104,7 @@ MIN_STRONG_BUY_RSI = 42.0
 MAX_STRONG_BUY_RSI = 72.0
 MIN_STRONG_BUY_CONFIDENCE = 55.0
 MIN_STRONG_BUY_VOL_RATIO = 0.25
-TOP_PICKS_LIMIT = 9
+TOP_PICKS_LIMIT = 50
 
 
 def compute_timeseries_indicators(df: pd.DataFrame) -> pd.DataFrame:
@@ -575,7 +575,7 @@ def build_top_pick_entry(full: dict[str, Any], exchange: str = "DSE") -> dict[st
 
 def select_genuine_top_picks(
     candidates: list[dict[str, Any]],
-    limit: int = TOP_PICKS_LIMIT,
+    limit: int | None = TOP_PICKS_LIMIT,
 ) -> list[dict[str, Any]]:
     """
     Strictly select ONLY genuine Strong Bullish stocks passing EVERY real-time filter:
@@ -586,7 +586,7 @@ def select_genuine_top_picks(
       5. Never relabels Hold/Neutral/Bearish/Sideways stocks and never pads with weak picks.
     Ranks strictly in descending order of strength across the entire market so #1 and #2
     are always the absolute strongest setups (e.g. 20/20 or 19/20 + highest ML confidence + R:R)
-    followed by #3 through #9.
+    followed by all remaining qualifying setups in descending order.
     """
     deduped: dict[str, dict[str, Any]] = {}
     for c in candidates:
@@ -625,7 +625,10 @@ def select_genuine_top_picks(
             -float(item.get("change_pct", 0.0) or 0.0),
         )
 
-    return sorted(deduped.values(), key=rank_key)[: max(1, int(limit))]
+    ranked = sorted(deduped.values(), key=rank_key)
+    if limit is None:
+        return ranked
+    return ranked[: max(1, int(limit))]
 
 
 def rank_active_market_candidates(live_df: pd.DataFrame) -> list[dict[str, Any]]:

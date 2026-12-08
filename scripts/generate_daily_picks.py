@@ -5,11 +5,11 @@ as the single source of truth.
 
 Outputs written atomically to public/assets/ for 0ms Vercel CDN edge hydration:
   1. public/assets/market_snapshot.json  — real closing DSEX/DS30 indices, market status,
-                                           and Top 9 genuine Strong Bullish Setups
+                                           and all genuine Strong Bullish Setups
   2. public/assets/ml_analysis_cache.json — pre-computed full ML analysis payloads
                                             (indicators, 20 votes, targets/stop-loss,
                                             chart history, Bangla summary) for active DSE & CSE stocks
-  3. public/assets/daily_picks.json      — backwards-compatible Top 9 picks snapshot
+  3. public/assets/daily_picks.json      — backwards-compatible qualifying picks snapshot
 """
 
 from __future__ import annotations
@@ -984,7 +984,7 @@ def build_post_market_snapshots() -> int:
         except Exception as exc:
             print(f"[CSE] Skipping {sym}: {exc}")
 
-    picks = select_genuine_top_picks(verified_strong_buys, limit=TOP_PICKS_LIMIT)
+    picks = select_genuine_top_picks(verified_strong_buys, limit=None)
 
     # Only preserve previous snapshot if the exchange scan suffered a complete outage (0 analyses)
     if not picks and not analyses_cache and DAILY_PICKS_PATH.exists():
@@ -994,7 +994,7 @@ def build_post_market_snapshots() -> int:
             if isinstance(existing_picks, list) and existing_picks:
                 picks = select_genuine_top_picks(
                     [p for p in existing_picks if isinstance(p, dict)],
-                    limit=TOP_PICKS_LIMIT,
+                    limit=None,
                 )
         except Exception:
             pass
@@ -1019,7 +1019,7 @@ def build_post_market_snapshots() -> int:
         except Exception:
             pass
 
-    # 5. Write market_snapshot.json (instant 0ms DSEX, DS30, market status & Top 9 picks)
+    # 5. Write market_snapshot.json (instant 0ms DSEX, DS30, market status & all qualifying picks)
     market_snapshot = {
         "schema_version": 3,
         "generated_at_bst": generated_at_bst,
@@ -1167,11 +1167,11 @@ def build_remote_render_ml_snapshots() -> int:
             indices["ds30"] = str(live_idx["ds30"])
     print(f"Indices synced: DSEX={indices.get('dsex') or 'N/A'}, DS30={indices.get('ds30') or 'N/A'}")
 
-    # 2. Fetch verified Top 9 Bullish Setups from live Render /api/daily-picks
+    # 2. Fetch all verified Strong Bullish Setups from live Render /api/daily-picks
     picks: list[dict[str, Any]] = []
     top_picks_resp = _fetch_remote_json(f"{RENDER_API_BASE}/api/daily-picks", timeout=25.0)
     if isinstance(top_picks_resp, dict) and isinstance(top_picks_resp.get("picks"), list):
-        picks = [p for p in top_picks_resp["picks"] if isinstance(p, dict) and p.get("symbol")][:9]
+        picks = [p for p in top_picks_resp["picks"] if isinstance(p, dict) and p.get("symbol")]
 
     # Preserve existing verified closing indices & fields if upstream omitted any index field
     if MARKET_SNAPSHOT_PATH.exists():
@@ -1234,7 +1234,7 @@ def build_remote_render_ml_snapshots() -> int:
             existing = json.loads(DAILY_PICKS_PATH.read_text(encoding="utf-8"))
             existing_picks = existing.get("picks") if isinstance(existing, dict) else None
             if isinstance(existing_picks, list) and existing_picks:
-                picks = [p for p in existing_picks if isinstance(p, dict)][:9]
+                picks = [p for p in existing_picks if isinstance(p, dict)]
         except Exception:
             pass
 
