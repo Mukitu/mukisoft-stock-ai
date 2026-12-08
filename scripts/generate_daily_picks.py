@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -135,20 +136,63 @@ def _is_allowlisted_url(url: str) -> bool:
     return parsed.scheme == "https" and (parsed.hostname or "").lower() in ALLOWED_EXCHANGE_HOSTS
 
 
-def _http_get_text(url: str, timeout: float = 12.0) -> str | None:
+def _run_with_retries(
+    fn: Any,
+    *,
+    label: str,
+    max_attempts: int = 3,
+    backoff_base: float = 1.0,
+    is_valid: Any | None = None,
+) -> Any:
+    """Executes a network fetch callable with bounded exponential backoff retries."""
+    last_exc: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            result = fn()
+            if is_valid is None or is_valid(result):
+                return result
+            last_exc = RuntimeError("empty or invalid response")
+        except Exception as exc:
+            last_exc = exc
+        if attempt < max_attempts:
+            delay = backoff_base * (2 ** (attempt - 1))
+            print(f"[retry] {label} attempt {attempt}/{max_attempts} failed ({last_exc}); retrying in {delay:.1f}s...")
+            time.sleep(delay)
+    if last_exc is not None:
+        print(f"[retry] {label} failed after {max_attempts} attempts: {last_exc}")
+    return None
+
+
+def _http_get_text(
+    url: str,
+    timeout: float = 12.0,
+    *,
+    max_attempts: int = 3,
+    backoff_base: float = 1.0,
+) -> str | None:
     if not _is_allowlisted_url(url):
         return None
     req_headers = dict(HTTP_HEADERS)
     if "cse.com.bd" in url:
         req_headers["Referer"] = "https://www.cse.com.bd/"
-    try:
-        req = urllib.request.Request(url, headers=req_headers)
-        with urllib.request.urlopen(req, timeout=min(timeout, 12.0)) as resp:
-            if resp.status == 200:
-                body = resp.read().decode("utf-8", "ignore")
-                if body.strip():
-                    return body
-    except Exception as exc:
+
+    last_exc: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            req = urllib.request.Request(url, headers=req_headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    body = resp.read().decode("utf-8", "ignore")
+                    if body.strip():
+                        return body
+                last_exc = RuntimeError(f"HTTP {resp.status} or empty body")
+        except urllib.error.HTTPError as exc:
+            if exc.code in {404, 410}:
+                return None
+            last_exc = exc
+        except Exception as exc:
+            last_exc = exc
+
         # Fallback to IPv4 system curl (uses OS trust store with full TLS verification)
         try:
             out = subprocess.check_output(
@@ -156,6 +200,8 @@ def _http_get_text(url: str, timeout: float = 12.0) -> str | None:
                     "curl",
                     "-4",
                     "-fsSL",
+                    "--connect-timeout",
+                    "8",
                     "--max-time",
                     str(max(12, int(timeout))),
                     "-A",
@@ -170,8 +216,14 @@ def _http_get_text(url: str, timeout: float = 12.0) -> str | None:
             if text.strip():
                 return text
         except Exception as curl_exc:
-            print(f"[fetch] {url} curl fallback failed: {curl_exc}")
-        print(f"[fetch] {url} failed: {exc}")
+            last_exc = curl_exc
+
+        if attempt < max_attempts:
+            delay = backoff_base * (2 ** (attempt - 1))
+            print(f"[fetch] {url} attempt {attempt}/{max_attempts} failed ({last_exc}); retrying in {delay:.1f}s...")
+            time.sleep(delay)
+
+    print(f"[fetch] {url} failed after {max_attempts} attempts: {last_exc}")
     return None
 
 
@@ -253,7 +305,7 @@ def fetch_closing_indices_and_home_board() -> tuple[dict[str, Any], pd.DataFrame
     }
     home_board_df: pd.DataFrame | None = None
 
-    html = _http_get_text("https://www.dsebd.org/", timeout=8.0)
+    html = _http_get_text("https://www.dsebd.org/", timeout=10.0, max_attempts=3, backoff_base=1.5)
     if html:
         unesc = html.replace('\\"', '"')
 
@@ -314,26 +366,34 @@ def fetch_closing_indices_and_home_board() -> tuple[dict[str, Any], pd.DataFrame
 
     # Fallback / supplement indices via bdshare.get_market_info()
     if not indices["dsex"] or not indices["ds30"]:
-        try:
-            mkt = get_market_info()
-            if mkt is not None and len(mkt) > 0:
-                latest = mkt.iloc[0]
-                for col in mkt.columns:
-                    low = str(col).strip().lower()
-                    val = _parse_float(latest[col])
-                    if not indices["dsex"] and "dsex" in low and 1000.0 <= val <= 25000.0:
-                        indices["dsex"] = f"{val:,.2f}"
-                    elif not indices["ds30"] and low == "ds30" and 400.0 <= val <= 12000.0:
-                        indices["ds30"] = f"{val:,.2f}"
-        except Exception as exc:
-            print(f"[bdshare] get_market_info failed: {exc}")
+        mkt = _run_with_retries(
+            get_market_info,
+            label="bdshare:get_market_info",
+            max_attempts=3,
+            backoff_base=1.5,
+            is_valid=lambda df: df is not None and len(df) > 0,
+        )
+        if mkt is not None and len(mkt) > 0:
+            latest = mkt.iloc[0]
+            for col in mkt.columns:
+                low = str(col).strip().lower()
+                val = _parse_float(latest[col])
+                if not indices["dsex"] and "dsex" in low and 1000.0 <= val <= 25000.0:
+                    indices["dsex"] = f"{val:,.2f}"
+                elif not indices["ds30"] and low == "ds30" and 400.0 <= val <= 12000.0:
+                    indices["ds30"] = f"{val:,.2f}"
 
     return indices, home_board_df
 
 
 def fetch_dse_legacy_board() -> dict[str, dict[str, Any]]:
     """Scrapes full DSE OHLCV+Volume board from latest_share_price_scroll_l.php when reachable."""
-    html = _http_get_text("https://www.dsebd.org/latest_share_price_scroll_l.php", timeout=8.0)
+    html = _http_get_text(
+        "https://www.dsebd.org/latest_share_price_scroll_l.php",
+        timeout=12.0,
+        max_attempts=3,
+        backoff_base=1.5,
+    )
     if not html or BeautifulSoup is None:
         return {}
     soup = BeautifulSoup(html, "html.parser")
@@ -382,7 +442,7 @@ def fetch_cse_closing_board() -> dict[str, dict[str, Any]]:
     board: dict[str, dict[str, Any]] = {}
 
     for url in cse_urls:
-        html = _http_get_text(url, timeout=25.0)
+        html = _http_get_text(url, timeout=25.0, max_attempts=3, backoff_base=1.5)
         if not html:
             continue
 
@@ -499,7 +559,7 @@ def fetch_cse_closing_board() -> dict[str, dict[str, Any]]:
 
 def fetch_dse_live_json_board() -> dict[str, dict[str, Any]]:
     """Fetches full DSE OHLCV+Volume board from https://dse.com.bd/api/live/prices."""
-    text = _http_get_text("https://dse.com.bd/api/live/prices", timeout=10.0)
+    text = _http_get_text("https://dse.com.bd/api/live/prices", timeout=12.0, max_attempts=3, backoff_base=1.5)
     if not text:
         return {}
     try:
@@ -549,7 +609,12 @@ def fetch_dse_company_ssr_data(symbol: str) -> tuple[dict[str, Any] | None, pd.D
     Fetches BOTH real latest closing OHLCV quote AND embedded 260-day historical
     OHLCV series from https://www.dsebd.org/company/{SYMBOL} (matching backend/main.py).
     """
-    html = _http_get_text(f"https://www.dsebd.org/company/{quote(symbol, safe='')}", timeout=8.0)
+    html = _http_get_text(
+        f"https://www.dsebd.org/company/{quote(symbol, safe='')}",
+        timeout=10.0,
+        max_attempts=2,
+        backoff_base=0.5,
+    )
     if not html:
         return None, None
     unesc = html.replace('\\"', '"')
@@ -660,13 +725,15 @@ def _analyze_single_symbol(
 
     # 2. Secondary: bdshare historical OHLCV if SSR page lacked multi-session bars
     if hist_df is None:
-        try:
-            raw_df = get_basic_historical_data(start_date, end_date, symbol, retry_count=2)
-            if raw_df is not None and len(raw_df) >= 15:
-                hist_df = raw_df.reset_index()
-                has_90d = True
-        except Exception:
-            hist_df = None
+        raw_df = _run_with_retries(
+            lambda: get_basic_historical_data(start_date, end_date, symbol, retry_count=3),
+            label=f"bdshare:history:{symbol}",
+            max_attempts=2,
+            backoff_base=0.75,
+        )
+        if raw_df is not None and len(raw_df) >= 15:
+            hist_df = raw_df.reset_index()
+            has_90d = True
 
     if hist_df is not None and quote and quote["close"] > 0:
         # Sort ascending and deduplicate by date first (bdshare returns newest-first)
@@ -735,7 +802,7 @@ def _analyze_single_symbol(
 
 def build_post_market_snapshots() -> int:
     os.environ["BDSHARE_SOURCE"] = "new"
-    socket.setdefaulttimeout(6.0)
+    socket.setdefaulttimeout(10.0)
     now_bst = get_bst_now()
     session = get_bd_market_session(now_bst)
     generated_at_bst = now_bst.strftime("%d %b %Y, %I:%M %p")
@@ -752,11 +819,13 @@ def build_post_market_snapshots() -> int:
     print(f"Indices fetched: DSEX={indices.get('dsex') or 'N/A'}, DS30={indices.get('ds30') or 'N/A'}, CSE={len(cse_board)}")
 
     # 2. Fetch full live/closing DSE board (dsebd.org SSR + legacy table + bdshare merged for 100% coverage)
-    live_df: pd.DataFrame | None = None
-    try:
-        live_df = get_current_trade_data()
-    except Exception as exc:
-        print(f"[bdshare] get_current_trade_data failed: {exc}")
+    live_df: pd.DataFrame | None = _run_with_retries(
+        get_current_trade_data,
+        label="bdshare:get_current_trade_data",
+        max_attempts=3,
+        backoff_base=1.5,
+        is_valid=lambda df: df is not None and len(df) > 0,
+    )
 
     board_map: dict[str, dict[str, Any]] = {}
     for df_source in (home_board_df, live_df):
@@ -995,17 +1064,36 @@ def _stdlib_bst_now_and_session() -> tuple[dt.datetime, dict[str, Any]]:
     return now_bst, session
 
 
-def _fetch_remote_json(url: str, extra_headers: dict[str, str] | None = None, timeout: float = 20.0) -> Any | None:
+def _fetch_remote_json(
+    url: str,
+    extra_headers: dict[str, str] | None = None,
+    timeout: float = 20.0,
+    *,
+    max_attempts: int = 3,
+    backoff_base: float = 1.0,
+) -> Any | None:
     if not _is_allowlisted_url(url):
         return None
     headers = {**HTTP_HEADERS, "Accept": "application/json", **(extra_headers or {})}
-    try:
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if resp.status == 200:
-                return json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:
-        print(f"[remote-ml] {url} failed: {exc}")
+    last_exc: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    return json.loads(resp.read().decode("utf-8"))
+                last_exc = RuntimeError(f"HTTP {resp.status}")
+        except urllib.error.HTTPError as exc:
+            if exc.code in {404, 410}:
+                return None
+            last_exc = exc
+        except Exception as exc:
+            last_exc = exc
+        if attempt < max_attempts:
+            delay = backoff_base * (2 ** (attempt - 1))
+            print(f"[remote-ml] {url} attempt {attempt}/{max_attempts} failed ({last_exc}); retrying in {delay:.1f}s...")
+            time.sleep(delay)
+    print(f"[remote-ml] {url} failed after {max_attempts} attempts: {last_exc}")
     return None
 
 
@@ -1042,7 +1130,7 @@ def build_remote_render_ml_snapshots() -> int:
         "ds30_change_pct": 0.0,
         "dses": "",
     }
-    html = _http_get_text("https://www.dsebd.org/", timeout=10.0)
+    html = _http_get_text("https://www.dsebd.org/", timeout=10.0, max_attempts=3, backoff_base=1.5)
     if html:
         unesc = html.replace('\\"', '"')
         for key_name, field_prefix, lo, hi in [

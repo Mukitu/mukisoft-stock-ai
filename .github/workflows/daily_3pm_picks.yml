@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: daily-3pm-picks
+  group: market-snapshot-sync-main
   cancel-in-progress: false
 
 jobs:
@@ -49,8 +49,23 @@ jobs:
             echo "No snapshot changes to commit."
           else
             git commit -m "chore(daily-sync): update 2:40 PM BST DSE/CSE prices & 90D ML snapshots"
-            git pull --rebase -X theirs origin main
-            git push origin HEAD:main
+            synced=false
+            for attempt in 1 2 3; do
+              echo "Sync attempt ${attempt}/3: git pull --rebase origin main before push..."
+              if git pull --rebase -X theirs origin main && git push origin HEAD:main; then
+                synced=true
+                break
+              fi
+              git rebase --abort 2>/dev/null || true
+              if [ "${attempt}" -lt 3 ]; then
+                echo "Sync attempt ${attempt}/3 failed; retrying in 5s..."
+                sleep 5
+              fi
+            done
+            if [ "${synced}" != "true" ]; then
+              echo "Failed to rebase and push to origin/main after 3 attempts."
+              exit 1
+            fi
           fi
 
       - name: Trigger Render /api/cron/sync-market
@@ -59,11 +74,11 @@ jobs:
         run: |
           echo "Triggering Render /api/cron/sync-market at $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           if [ -n "${CRON_SECRET:-}" ]; then
-            HTTP_CODE=$(curl -sS -o /tmp/sync_market.json -w "%{http_code}" --max-time 60 --retry 3 --retry-delay 5 \
+            HTTP_CODE=$(curl -sS -o /tmp/sync_market.json -w "%{http_code}" --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors \
               -H "X-Cron-Secret: ${CRON_SECRET}" \
               "https://mukisoft-stock-ai.onrender.com/api/cron/sync-market")
           else
-            HTTP_CODE=$(curl -sS -o /tmp/sync_market.json -w "%{http_code}" --max-time 60 --retry 3 --retry-delay 5 \
+            HTTP_CODE=$(curl -sS -o /tmp/sync_market.json -w "%{http_code}" --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors \
               "https://mukisoft-stock-ai.onrender.com/api/cron/sync-market")
           fi
           echo "HTTP Status: ${HTTP_CODE}"

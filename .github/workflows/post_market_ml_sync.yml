@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: post-market-ml-sync
+  group: market-snapshot-sync-main
   cancel-in-progress: false
 
 jobs:
@@ -49,6 +49,21 @@ jobs:
             echo "No snapshot changes to commit."
           else
             git commit -m "chore(ml-sync): update post-market DSE/CSE ML snapshots"
-            git pull --rebase -X theirs origin main
-            git push origin HEAD:main
+            synced=false
+            for attempt in 1 2 3; do
+              echo "Sync attempt ${attempt}/3: git pull --rebase origin main before push..."
+              if git pull --rebase -X theirs origin main && git push origin HEAD:main; then
+                synced=true
+                break
+              fi
+              git rebase --abort 2>/dev/null || true
+              if [ "${attempt}" -lt 3 ]; then
+                echo "Sync attempt ${attempt}/3 failed; retrying in 5s..."
+                sleep 5
+              fi
+            done
+            if [ "${synced}" != "true" ]; then
+              echo "Failed to rebase and push to origin/main after 3 attempts."
+              exit 1
+            fi
           fi
