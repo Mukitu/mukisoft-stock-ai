@@ -41,7 +41,7 @@ const LIVE_REPORT_QR = buildQrSvgData(REPORT_SITE_URL);
  */
 export function ReportExportHeader({ symbol, exchange, refId, timestamp }: ReportExportHeaderProps) {
   return (
-    <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+    <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 export-nowrap">
       <div className="flex items-center gap-3 min-w-0">
         <svg
           width="36"
@@ -102,7 +102,7 @@ export function ReportExportHeader({ symbol, exchange, refId, timestamp }: Repor
  */
 export function ReportExportFooter({ refId, timestamp }: ReportExportFooterProps) {
   return (
-    <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+    <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 export-nowrap">
       <div className="min-w-0 space-y-1.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className="font-bold text-slate-900">

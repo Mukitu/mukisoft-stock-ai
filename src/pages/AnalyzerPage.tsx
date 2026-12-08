@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Check, ExternalLink, FileUp, Lock, RefreshCw, Trash2, TrendingUp } from 'lucide-react';
 import type { Exchange, ManualStockPayload, StockAnalysis } from '../types/market';
@@ -39,6 +40,88 @@ type PendingBlockedAction =
   | { type: 'live'; symbol: string; exchange: Exchange }
   | { type: 'manual'; payload: ManualStockPayload }
   | { type: 'document'; files: File[]; symbol: string; exchange: Exchange };
+
+/**
+ * Shared report body (4 KPI metric cards + 20-indicator Bangla report) rendered both in the
+ * responsive live view and inside the off-screen 1200px desktop capture container.
+ */
+function StockReportBody({
+  analysis,
+  signalColorClass,
+  forceExpandVotes = false,
+}: {
+  analysis: StockAnalysis;
+  signalColorClass: string;
+  forceExpandVotes?: boolean;
+}) {
+  return (
+    <>
+      {/* 4 Synchronized Metric KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 export-grid-4">
+        <div className="bg-white border border-slate-200 p-5 rounded-xl">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>বর্তমান বাজার দর</span>
+            <strong className="text-blue-700">
+              {analysis.symbol} ({analysis.exchange})
+            </strong>
+          </div>
+          <div className="text-3xl font-bold text-slate-900 font-mono-num mt-2">
+            ৳ {analysis.current_price.toFixed(2)}
+          </div>
+          <div className="text-xs text-slate-500 mt-2 font-mono-num">
+            RSI(14): <strong className="text-slate-900">{analysis.rsi.toFixed(1)}</strong> ·{' '}
+            <span className={analysis.change_pct >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+              {analysis.change_pct >= 0 ? '+' : ''}
+              {analysis.change_pct.toFixed(2)}%
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 p-5 rounded-xl">
+          <div className="text-xs text-slate-500">ইউনিফায়েড কনসেনসাস সিগন্যাল</div>
+          <div className={`text-base font-bold mt-2 leading-snug ${signalColorClass}`}>
+            {analysis.signal}
+          </div>
+          <div className="text-[11px] font-semibold text-slate-700 mt-1.5 leading-snug">
+            {analysis.action_type === 'BUY'
+              ? formatStrongBuyConsensusLine(analysis.bull_votes)
+              : `২০টি সূচকের মধ্যে ${toBanglaDigits(analysis.bull_votes)}টি ইতিবাচক সংকেত`}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1 font-mono-num">
+            কনফিডেন্স: <strong className="text-slate-900">{analysis.confidence.toFixed(1)}%</strong>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 p-5 rounded-xl">
+          <div className="text-xs text-slate-500">মডেল রেফারেন্স টার্গেট (R1)</div>
+          <div className="text-3xl font-bold text-emerald-700 font-mono-num mt-2">
+            ৳ {analysis.target_price.toFixed(2)}
+          </div>
+          <div className="text-xs text-slate-500 mt-2 font-mono-num">
+            R2: ৳ {analysis.support_resistance.r2.toFixed(2)}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 p-5 rounded-xl">
+          <div className="text-xs text-slate-500">ঝুঁকি রেফারেন্স / স্টপ-লস (S1)</div>
+          <div className="text-3xl font-bold text-rose-700 font-mono-num mt-2">
+            ৳ {analysis.stop_loss.toFixed(2)}
+          </div>
+          <div className="text-xs text-slate-500 mt-2 font-mono-num">
+            S2: ৳ {analysis.support_resistance.s2.toFixed(2)}
+          </div>
+        </div>
+      </div>
+
+      {/* Humanized Bangla 20-Indicator AI Report */}
+      <BanglaReportCard
+        analysis={analysis}
+        showVotesByDefault={true}
+        forceExpandVotes={forceExpandVotes}
+      />
+    </>
+  );
+}
 
 export function AnalyzerPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -479,9 +562,11 @@ export function AnalyzerPage() {
     setExportingFormat(format);
 
     try {
-      // Allow React to mount temporary branded header/footer and auto-expand the 20-indicator grid.
+      // Allow React to mount the off-screen 1200px desktop export container without touching the live UI.
       await new Promise<void>((resolve) => {
-        window.setTimeout(resolve, 30);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => resolve());
+        });
       });
       const target = reportExportRef.current;
       if (!target) {
@@ -954,90 +1039,60 @@ export function AnalyzerPage() {
             </div>
           )}
 
-          {/* Isolated Report-Only Capture Container */}
-          <div
-            ref={reportExportRef}
-            className={
-              isExporting
-                ? 'export-mode space-y-5 bg-slate-50 p-6 rounded-2xl border border-slate-200'
-                : 'space-y-6'
-            }
-          >
-            {isExporting && (
-              <ReportExportHeader
-                symbol={currentAnalysis.symbol}
-                exchange={currentAnalysis.exchange}
-                refId={exportRefId}
-                timestamp={exportTimestamp}
-              />
-            )}
-
-            {/* 4 Synchronized Metric KPI Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white border border-slate-200 p-5 rounded-xl">
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>বর্তমান বাজার দর</span>
-                  <strong className="text-blue-700">
-                    {currentAnalysis.symbol} ({currentAnalysis.exchange})
-                  </strong>
-                </div>
-                <div className="text-3xl font-bold text-slate-900 font-mono-num mt-2">
-                  ৳ {currentAnalysis.current_price.toFixed(2)}
-                </div>
-                <div className="text-xs text-slate-500 mt-2 font-mono-num">
-                  RSI(14): <strong className="text-slate-900">{currentAnalysis.rsi.toFixed(1)}</strong> ·{' '}
-                  <span className={currentAnalysis.change_pct >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
-                    {currentAnalysis.change_pct >= 0 ? '+' : ''}
-                    {currentAnalysis.change_pct.toFixed(2)}%
-                  </span>
-                </div>
-              </div>
-
-              <div className="bg-white border border-slate-200 p-5 rounded-xl">
-                <div className="text-xs text-slate-500">ইউনিফায়েড কনসেনসাস সিগন্যাল</div>
-                <div className={`text-base font-bold mt-2 leading-snug ${signalColorClass}`}>
-                  {currentAnalysis.signal}
-                </div>
-                <div className="text-[11px] font-semibold text-slate-700 mt-1.5 leading-snug">
-                  {currentAnalysis.action_type === 'BUY'
-                    ? formatStrongBuyConsensusLine(currentAnalysis.bull_votes)
-                    : `২০টি সূচকের মধ্যে ${toBanglaDigits(currentAnalysis.bull_votes)}টি ইতিবাচক সংকেত`}
-                </div>
-                <div className="text-[11px] text-slate-500 mt-1 font-mono-num">
-                  কনফিডেন্স: <strong className="text-slate-900">{currentAnalysis.confidence.toFixed(1)}%</strong>
-                </div>
-              </div>
-
-              <div className="bg-white border border-slate-200 p-5 rounded-xl">
-                <div className="text-xs text-slate-500">মডেল রেফারেন্স টার্গেট (R1)</div>
-                <div className="text-3xl font-bold text-emerald-700 font-mono-num mt-2">
-                  ৳ {currentAnalysis.target_price.toFixed(2)}
-                </div>
-                <div className="text-xs text-slate-500 mt-2 font-mono-num">
-                  R2: ৳ {currentAnalysis.support_resistance.r2.toFixed(2)}
-                </div>
-              </div>
-
-              <div className="bg-white border border-slate-200 p-5 rounded-xl">
-                <div className="text-xs text-slate-500">ঝুঁকি রেফারেন্স / স্টপ-লস (S1)</div>
-                <div className="text-3xl font-bold text-rose-700 font-mono-num mt-2">
-                  ৳ {currentAnalysis.stop_loss.toFixed(2)}
-                </div>
-                <div className="text-xs text-slate-500 mt-2 font-mono-num">
-                  S2: ৳ {currentAnalysis.support_resistance.s2.toFixed(2)}
-                </div>
-              </div>
-            </div>
-
-            {/* Humanized Bangla 20-Indicator AI Report */}
-            <BanglaReportCard
+          {/* Live Visible Report Container (never mutated during export so mobile UI stays stable) */}
+          <div className="space-y-6">
+            <StockReportBody
               analysis={currentAnalysis}
-              showVotesByDefault={true}
-              forceExpandVotes={isExporting}
+              signalColorClass={signalColorClass}
             />
-
-            {isExporting && <ReportExportFooter refId={exportRefId} timestamp={exportTimestamp} />}
           </div>
+
+          {/* Dedicated Off-Screen 1200px Desktop Clone for Consistent PNG/PDF Capture */}
+          {isExporting &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'fixed',
+                  top: 0,
+                  left: 0,
+                  width: 0,
+                  height: 0,
+                  overflow: 'hidden',
+                  pointerEvents: 'none',
+                  zIndex: -1,
+                }}
+              >
+                <div
+                  ref={reportExportRef}
+                  data-export-offscreen="true"
+                  className="export-mode space-y-5 bg-slate-50 p-6 rounded-2xl border border-slate-200"
+                  style={{
+                    width: '1200px',
+                    minWidth: '1200px',
+                    maxWidth: '1200px',
+                    boxSizing: 'border-box',
+                  }}
+                >
+                  <ReportExportHeader
+                    symbol={currentAnalysis.symbol}
+                    exchange={currentAnalysis.exchange}
+                    refId={exportRefId}
+                    timestamp={exportTimestamp}
+                  />
+
+                  <StockReportBody
+                    analysis={currentAnalysis}
+                    signalColorClass={signalColorClass}
+                    forceExpandVotes={true}
+                  />
+
+                  <ReportExportFooter refId={exportRefId} timestamp={exportTimestamp} />
+                </div>
+              </div>,
+              document.body
+            )}
 
           {/* WhatsApp Discussion Banner (Strictly Outside Export Wrapper) */}
           <WhatsAppReportBanner />

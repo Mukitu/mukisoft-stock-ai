@@ -93,14 +93,39 @@ function loadImageDimensions(
   });
 }
 
+const DESKTOP_REPORT_WIDTH = 1200;
+const EXPORT_PIXEL_RATIO = 2;
+
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  try {
+    const [header, base64] = dataUrl.split(',');
+    if (!header || !base64) return null;
+    const mimeMatch = header.match(/data:([^;]+);base64/);
+    const mime = mimeMatch?.[1] || 'image/png';
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
 function triggerDataUrlDownload(dataUrl: string, filename: string): void {
+  const blob = dataUrlToBlob(dataUrl);
+  const href = blob ? URL.createObjectURL(blob) : dataUrl;
   const link = document.createElement('a');
-  link.href = dataUrl;
+  link.href = href;
   link.download = filename;
   link.rel = 'noopener';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  if (blob) {
+    window.setTimeout(() => URL.revokeObjectURL(href), 10_000);
+  }
 }
 
 async function ensureWebFontsReady(): Promise<void> {
@@ -118,66 +143,139 @@ async function ensureWebFontsReady(): Promise<void> {
   }
 }
 
+/**
+ * Clones a report element into an off-screen fixed 1200px desktop container when needed
+ * so mobile viewports capture the exact desktop layout without touching the visible UI.
+ */
+function mountOffscreenDesktopClone(element: HTMLElement): {
+  target: HTMLElement;
+  cleanup: () => void;
+} {
+  const isAlreadyDesktopOffscreen =
+    element.dataset.exportOffscreen === 'true' &&
+    element.classList.contains('export-mode') &&
+    Math.round(element.getBoundingClientRect().width) === DESKTOP_REPORT_WIDTH;
+
+  if (isAlreadyDesktopOffscreen) {
+    return { target: element, cleanup: () => {} };
+  }
+
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  host.style.position = 'fixed';
+  host.style.top = '0';
+  host.style.left = '0';
+  host.style.width = '0';
+  host.style.height = '0';
+  host.style.overflow = 'hidden';
+  host.style.pointerEvents = 'none';
+  host.style.zIndex = '-1';
+
+  const clone = element.cloneNode(true) as HTMLElement;
+  clone.classList.add('export-mode');
+  clone.style.width = `${DESKTOP_REPORT_WIDTH}px`;
+  clone.style.minWidth = `${DESKTOP_REPORT_WIDTH}px`;
+  clone.style.maxWidth = `${DESKTOP_REPORT_WIDTH}px`;
+  clone.style.boxSizing = 'border-box';
+
+  const sourceCanvases = element.querySelectorAll('canvas');
+  const clonedCanvases = clone.querySelectorAll('canvas');
+  sourceCanvases.forEach((srcCanvas, idx) => {
+    const dstCanvas = clonedCanvases[idx];
+    if (!dstCanvas) return;
+    dstCanvas.width = srcCanvas.width;
+    dstCanvas.height = srcCanvas.height;
+    const ctx = dstCanvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(srcCanvas, 0, 0);
+    }
+  });
+
+  host.appendChild(clone);
+  document.body.appendChild(host);
+
+  return {
+    target: clone,
+    cleanup: () => {
+      if (host.parentNode) {
+        host.parentNode.removeChild(host);
+      }
+    },
+  };
+}
+
 async function captureIsolatedReportPng(element: HTMLElement): Promise<{
   dataUrl: string;
   width: number;
   height: number;
 }> {
-  await ensureWebFontsReady();
-  await waitForNextFrames();
+  const { target, cleanup } = mountOffscreenDesktopClone(element);
 
-  const rect = element.getBoundingClientRect();
-  const safeWidth = Math.max(1, Math.round(rect.width));
-  const safeHeight = Math.max(1, Math.round(rect.height));
-  const pixelRatio = 3;
+  try {
+    await ensureWebFontsReady();
+    await waitForNextFrames();
 
-  const captureStyle: Partial<CSSStyleDeclaration> = {
-    textRendering: 'optimizeLegibility',
-    fontFeatureSettings: '"kern" 1, "liga" 1',
-  };
+    const rect = target.getBoundingClientRect();
+    const safeWidth = Math.max(DESKTOP_REPORT_WIDTH, Math.round(rect.width));
+    const safeHeight = Math.max(1, Math.round(rect.height));
+    const pixelRatio = EXPORT_PIXEL_RATIO;
 
-  const shouldIncludeExportNode = (domNode: HTMLElement): boolean =>
-    !(
-      domNode instanceof HTMLElement &&
-      (domNode.dataset.exportIgnore === 'true' || domNode.classList.contains('export-hide'))
+    const captureStyle: Partial<CSSStyleDeclaration> = {
+      width: `${safeWidth}px`,
+      minWidth: `${safeWidth}px`,
+      maxWidth: `${safeWidth}px`,
+      boxSizing: 'border-box',
+      textRendering: 'optimizeLegibility',
+      fontFeatureSettings: '"kern" 1, "liga" 1',
+    };
+
+    const shouldIncludeExportNode = (domNode: HTMLElement): boolean =>
+      !(
+        domNode instanceof HTMLElement &&
+        (domNode.dataset.exportIgnore === 'true' || domNode.classList.contains('export-hide'))
+      );
+
+    const { toPng } = await import('html-to-image');
+    const baseOptions = {
+      width: safeWidth,
+      height: safeHeight,
+      canvasWidth: safeWidth,
+      canvasHeight: safeHeight,
+      pixelRatio,
+      backgroundColor: '#f8fafc',
+      cacheBust: false,
+      style: captureStyle,
+      filter: shouldIncludeExportNode,
+    };
+
+    let dataUrl: string;
+    try {
+      dataUrl = await toPng(target, baseOptions);
+    } catch {
+      dataUrl = await toPng(target, {
+        ...baseOptions,
+        skipFonts: true,
+      });
+    }
+
+    const dims = await loadImageDimensions(
+      dataUrl,
+      safeWidth * pixelRatio,
+      safeHeight * pixelRatio
     );
 
-  const { toPng } = await import('html-to-image');
-  let dataUrl: string;
-  try {
-    dataUrl = await toPng(element, {
-      pixelRatio,
-      backgroundColor: '#f8fafc',
-      cacheBust: false,
-      style: captureStyle,
-      filter: shouldIncludeExportNode,
-    });
-  } catch {
-    dataUrl = await toPng(element, {
-      pixelRatio,
-      backgroundColor: '#f8fafc',
-      cacheBust: false,
-      skipFonts: true,
-      style: captureStyle,
-      filter: shouldIncludeExportNode,
-    });
+    return {
+      dataUrl,
+      width: dims.width,
+      height: dims.height,
+    };
+  } finally {
+    cleanup();
   }
-
-  const dims = await loadImageDimensions(
-    dataUrl,
-    safeWidth * pixelRatio,
-    safeHeight * pixelRatio
-  );
-
-  return {
-    dataUrl,
-    width: dims.width,
-    height: dims.height,
-  };
 }
 
 /**
- * Captures the isolated stock analysis report element at 3x resolution
+ * Captures the isolated stock analysis report element at fixed 1200px desktop width (2x resolution)
  * and exports it as a crisp PNG or a proportionally fitted single-page PDF.
  */
 export async function exportIsolatedReport({
@@ -203,9 +301,9 @@ export async function exportIsolatedReport({
   const marginMm = 12;
   const aspectRatio = height / Math.max(1, width);
 
-  // Fit standard A4 portrait/landscape cleanly for normal desktop captures;
-  // for tall narrow-screen captures, size a proportional single-page PDF so nothing shrinks or clips.
-  const isWide = width > height * 1.15;
+  // Fit standard A4 landscape/portrait cleanly for fixed 1200px desktop captures,
+  // preserving exact aspect ratio and balanced margins across mobile and desktop browsers.
+  const isWide = width >= height;
   const isVeryTall = aspectRatio > 1.55;
 
   const pdf = isVeryTall
@@ -235,7 +333,7 @@ export async function exportIsolatedReport({
   const offsetX = (pageWidth - renderWidth) / 2;
   const offsetY = Math.max(marginMm, (pageHeight - renderHeight) / 2);
 
-  // Balanced pure white margins around the embedded 3x report sheet
+  // Balanced pure white margins around the embedded 2x desktop report sheet
   pdf.setFillColor(255, 255, 255);
   pdf.rect(0, 0, pageWidth, pageHeight, 'F');
   pdf.addImage(dataUrl, 'PNG', offsetX, offsetY, renderWidth, renderHeight, undefined, 'SLOW');

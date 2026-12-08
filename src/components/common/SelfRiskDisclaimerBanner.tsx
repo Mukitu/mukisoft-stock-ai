@@ -13,7 +13,7 @@ export function SelfRiskDisclaimerBanner({ className = '' }: SelfRiskDisclaimerB
     <div
       role="note"
       aria-label="বিনিয়োগ ঝুঁকি সতর্কতা"
-      className={`w-full min-w-0 rounded-xl border border-amber-300/90 bg-amber-50/90 px-4 py-3.5 text-xs sm:text-[13px] text-amber-950 leading-relaxed flex items-start gap-2.5 ${className}`}
+      className={`w-full min-w-0 rounded-xl border border-amber-300/90 bg-amber-50/90 px-4 py-3.5 text-xs sm:text-[13px] export-text-13 text-amber-950 leading-relaxed flex items-start gap-2.5 ${className}`}
     >
       <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
       <div className="min-w-0 space-y-1">

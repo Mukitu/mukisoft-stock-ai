@@ -19,7 +19,7 @@ export function BanglaReportCard({
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 export-nowrap">
         <div>
           <div className="text-xs font-semibold text-blue-700">MukiSoft AI ২০-ইন্ডিকেটর কনসেনসাস রিপোর্ট</div>
           <h2 className="text-lg font-bold text-slate-900 mt-0.5">{report.decisionTitle}</h2>
@@ -35,12 +35,12 @@ export function BanglaReportCard({
             {report.consensusVerdictLine}
           </p>
         </div>
-        <div className="text-xs text-slate-500 font-mono-num">
+        <div className="text-xs text-slate-500 font-mono-num shrink-0">
           {analysis.bull_votes}/{analysis.total_votes} বুলিশ · {analysis.bear_votes}/{analysis.total_votes} সতর্ক
         </div>
       </div>
 
-      <p className="text-sm sm:text-base text-slate-700 leading-relaxed">{report.decisionSummary}</p>
+      <p className="text-sm sm:text-base text-slate-700 leading-relaxed export-text-base">{report.decisionSummary}</p>
 
       <ul className="space-y-3 text-sm text-slate-700 leading-relaxed list-disc pl-5">
         <li>
@@ -84,7 +84,7 @@ export function BanglaReportCard({
         </button>
 
         {isVotesExpanded && (
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 export-grid-4">
             {analysis.votes.map((v) => (
               <div
                 key={v.name}

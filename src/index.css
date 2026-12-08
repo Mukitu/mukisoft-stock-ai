@@ -16,10 +16,34 @@
   }
 
   .export-mode {
+    width: 1200px !important;
+    min-width: 1200px !important;
+    max-width: 1200px !important;
+    box-sizing: border-box !important;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     font-feature-settings: "kern" 1, "liga" 1;
+  }
+
+  .export-mode .export-grid-4,
+  .export-mode .lg\:grid-cols-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+
+  .export-mode .export-text-base,
+  .export-mode .sm\:text-base {
+    font-size: 1rem !important;
+    line-height: 1.5rem !important;
+  }
+
+  .export-mode .export-text-13,
+  .export-mode .sm\:text-\[13px\] {
+    font-size: 13px !important;
+  }
+
+  .export-mode .export-nowrap {
+    flex-wrap: nowrap !important;
   }
 
   .export-mode .export-hide,
