@@ -426,44 +426,60 @@ async function loadLockedDailySnapshot(): Promise<{
   picks: TopPick[];
 } | null> {
   const lockedDate = getLockedTradingDateBst();
+  const candidates: {
+    generated_at_bst: string;
+    trading_date: string;
+    picks: TopPick[];
+  }[] = [];
+
   const marketSnap = await loadMarketSnapshot();
   if (
     marketSnap &&
     marketSnap.picks.length > 0 &&
     String(marketSnap.trading_date || '').slice(0, 10) >= lockedDate
   ) {
-    return {
+    candidates.push({
       generated_at_bst: marketSnap.generated_at_bst,
       trading_date: String(marketSnap.trading_date || lockedDate).slice(0, 10),
       picks: marketSnap.picks,
-    };
+    });
   }
 
   try {
     const res = await fetchWithTimeout(
       `/assets/daily_picks.json?cycle=${encodeURIComponent(getBstCycleStamp())}`,
-      { cache: 'no-store' },
+      { cache: 'default' },
       5_000
     );
-    if (!res.ok) return null;
-    const json = await res.json();
-    if (!json || Number(json.schema_version) < 2 || !json.generated_at_bst) {
-      return null;
+    if (res.ok) {
+      const json = await res.json();
+      const cycleDate = String(json?.cycle_date || json?.trading_date || '').slice(0, 10);
+      if (json && Number(json.schema_version) >= 2 && json.generated_at_bst && cycleDate >= lockedDate) {
+        const verified = sanitizeVerifiedTopPicks(json.picks);
+        if (verified.length > 0) {
+          candidates.push({
+            generated_at_bst: String(json.generated_at_bst),
+            trading_date: cycleDate,
+            picks: verified,
+          });
+        }
+      }
     }
-    const cycleDate = String(json.cycle_date || '').slice(0, 10);
-    if (!cycleDate || cycleDate < lockedDate) {
-      return null;
-    }
-    const verified = sanitizeVerifiedTopPicks(json.picks);
-    if (verified.length === 0) return null;
-    return {
-      generated_at_bst: String(json.generated_at_bst),
-      trading_date: cycleDate,
-      picks: verified,
-    };
   } catch {
-    return null;
+    // Ignore secondary snapshot read error
   }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => {
+    if (b.trading_date !== a.trading_date) {
+      return b.trading_date.localeCompare(a.trading_date);
+    }
+    if (b.picks.length !== a.picks.length) {
+      return b.picks.length - a.picks.length;
+    }
+    return parseBstTimestampMs(b.generated_at_bst) - parseBstTimestampMs(a.generated_at_bst);
+  });
+  return candidates[0];
 }
 
 export function readCachedMarketLive(): MarketLiveTicker | null {
@@ -644,19 +660,25 @@ export function shouldAdoptLiveTopPicks(
 
   const currentDate = String(currentData.trading_date || '').slice(0, 10);
   const liveDate = String(liveResult.trading_date || '').slice(0, 10);
+  const currentTs = parseBstTimestampMs(currentData.generated_at_bst);
+  const liveTs = parseBstTimestampMs(liveResult.generated_at_bst);
 
   if (currentDate && liveDate) {
     if (liveDate > currentDate) return true;
     if (liveDate < currentDate) return false;
-    const currentTs = parseBstTimestampMs(currentData.generated_at_bst);
-    const liveTs = parseBstTimestampMs(liveResult.generated_at_bst);
-    return liveTs > currentTs && liveResult.picks.length >= currentData.picks.length;
+    // Never let a partial Render cache overwrite a fuller Edge Snapshot on the same trading date
+    if (liveResult.picks.length < currentData.picks.length) return false;
+    if (liveResult.picks.length > currentData.picks.length) {
+      return liveTs >= currentTs || currentData.source !== 'daily_snapshot';
+    }
+    return liveTs > currentTs;
   }
 
-  const currentTs = parseBstTimestampMs(currentData.generated_at_bst);
-  const liveTs = parseBstTimestampMs(liveResult.generated_at_bst);
+  if (currentDate && !liveDate) {
+    return false;
+  }
   if (liveDate && !currentDate) {
-    return liveTs >= currentTs && liveResult.picks.length >= currentData.picks.length;
+    return liveResult.picks.length >= currentData.picks.length && liveTs >= currentTs;
   }
   return liveTs > currentTs && liveResult.picks.length >= currentData.picks.length;
 }
@@ -726,27 +748,44 @@ export async function fetchLiveTopPicksFromApi(timeoutMs = API_TIMEOUT_MS): Prom
 
 export async function fetchTopPicks(preferLive = false): Promise<TopPicksResponse> {
   const session = getBDMarketSession();
+  const snapshot = await loadLockedDailySnapshot();
+  const snapshotPayload: TopPicksResponse | null =
+    snapshot && snapshot.picks.length > 0
+      ? {
+          generated_at_bst: snapshot.generated_at_bst,
+          trading_date: snapshot.trading_date,
+          source: 'daily_snapshot',
+          live_unavailable: false,
+          picks: snapshot.picks,
+        }
+      : null;
 
-  // When explicitly forcing a live refresh or during live hours, fetch directly from synchronized backend
+  // When explicitly forcing a live refresh or during live hours, fetch from synchronized backend,
+  // while still ensuring a partial Render cache never overwrites a fuller/newer Edge Snapshot.
   if (preferLive || session.is_live) {
     const liveResult = await fetchLiveTopPicksFromApi(20_000);
     if (liveResult) {
-      return liveResult;
+      if (!snapshotPayload || shouldAdoptLiveTopPicks(snapshotPayload, liveResult)) {
+        return liveResult;
+      }
+      saveCachedTopPicks(snapshotPayload);
+      return snapshotPayload;
     }
   }
 
   // 1. Instant (~10ms) fresh edge snapshot from /assets/market_snapshot.json (or daily_picks.json)
-  const snapshot = await loadLockedDailySnapshot();
-  if (snapshot && snapshot.picks.length > 0) {
-    const out: TopPicksResponse = {
-      generated_at_bst: snapshot.generated_at_bst,
-      trading_date: snapshot.trading_date,
-      source: 'daily_snapshot',
-      live_unavailable: false,
-      picks: snapshot.picks,
-    };
-    saveCachedTopPicks(out);
-    return out;
+  if (snapshotPayload) {
+    const existing = readCachedTopPicks();
+    const existingDate = String(existing?.trading_date || '').slice(0, 10);
+    const snapDate = String(snapshotPayload.trading_date || '').slice(0, 10);
+    if (
+      !existing ||
+      snapDate > existingDate ||
+      (snapDate === existingDate && snapshotPayload.picks.length >= existing.picks.length)
+    ) {
+      saveCachedTopPicks(snapshotPayload);
+    }
+    return snapshotPayload;
   }
 
   // 2. Synchronized live Render backend (/api/daily-picks -> /api/market-snapshot -> /api/top-picks)

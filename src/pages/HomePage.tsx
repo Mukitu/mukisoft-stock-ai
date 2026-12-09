@@ -36,9 +36,11 @@ export function HomePage() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isCheckingQuota, setIsCheckingQuota] = useState(false);
   const [paywallOpen, setPaywallOpen] = useState(false);
-  const [pendingSearch, setPendingSearch] = useState<{ symbol: string; exchange: Exchange } | null>(
-    null
-  );
+  const [pendingSearch, setPendingSearch] = useState<{
+    symbol: string;
+    exchange: Exchange;
+    fromPick?: boolean;
+  } | null>(null);
 
   const session = getBDMarketSession();
   const {
@@ -120,13 +122,16 @@ export function HomePage() {
     if (pendingSearch) {
       const target = pendingSearch;
       setPendingSearch(null);
-      navigate(`/analyzer?symbol=${encodeURIComponent(target.symbol)}&exchange=${target.exchange}`);
+      const pickSuffix = target.fromPick ? '&pick=buy' : '';
+      navigate(
+        `/analyzer?symbol=${encodeURIComponent(target.symbol)}&exchange=${target.exchange}${pickSuffix}`
+      );
     }
   };
 
   const handleLockedCardClick = (lockedItem?: TopPick) => {
     setPendingSearch(
-      lockedItem ? { symbol: lockedItem.symbol, exchange: lockedItem.exchange } : null
+      lockedItem ? { symbol: lockedItem.symbol, exchange: lockedItem.exchange, fromPick: true } : null
     );
     setPaywallOpen(true);
   };

@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 import numpy as np
@@ -201,7 +202,7 @@ def evaluate_20_indicator_consensus(
 ) -> dict[str, Any]:
     """
     Unified 20-indicator quantitative consensus engine synchronized with XGBoost ML.
-    Requires ML Strong Buy (signal_code == 2) AND >= 15/20 bullish indicators AND non-sideways
+    Requires ML Strong Buy (signal_code == 2) AND >= 14/20 bullish indicators AND non-sideways
     to emit 'AI টেকনিক্যাল সিগন্যাল: Strong Bullish Setup'.
     """
     closes = df["close"].astype(float).tolist()
@@ -446,6 +447,201 @@ def analyze_ohlcv_dataframe(
     }
 
 
+def parse_ohlcv_float(raw: Any, default: float = 0.0) -> float:
+    """Safely parses exchange price/volume strings into finite floats."""
+    if raw is None:
+        return default
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        return val if math.isfinite(val) else default
+    cleaned = re.sub(r"[^0-9.\-]", "", str(raw).replace(",", "").strip())
+    if not cleaned or cleaned in {"-", ".", "-."}:
+        return default
+    try:
+        val = float(cleaned)
+        return val if math.isfinite(val) else default
+    except ValueError:
+        return default
+
+
+def normalize_ohlcv_df(df: pd.DataFrame | None) -> pd.DataFrame | None:
+    """
+    Canonical OHLCV normalizer shared across live /api/analyze and post-market snapshot generation.
+    Standardizes column names, cleans invalid closes, repairs OHLC bounds, and sorts ascending by date.
+    """
+    if df is None or len(df) == 0:
+        return None
+
+    work = df.copy()
+    work.columns = [str(c).lower().strip() for c in work.columns]
+
+    rename_map: dict[str, str] = {}
+    for col in list(work.columns):
+        if col in {"date", "trading date", "trade_date"}:
+            rename_map[col] = "date"
+        elif col in {"open", "openp", "open_price"}:
+            rename_map[col] = "open"
+        elif col in {"high", "high_price"}:
+            rename_map[col] = "high"
+        elif col in {"low", "low_price"}:
+            rename_map[col] = "low"
+        elif col in {"close", "closep", "close_price"}:
+            rename_map[col] = "close"
+        elif col in {"ltp", "last_traded_price"} and "close" not in work.columns:
+            rename_map[col] = "close"
+        elif col in {"volume", "vol"}:
+            rename_map[col] = "volume"
+        elif col in {"ycp", "yesterday_close"}:
+            rename_map[col] = "ycp"
+    if rename_map:
+        work = work.rename(columns=rename_map)
+
+    if "close" not in work.columns:
+        return None
+
+    for col in ("open", "high", "low", "close", "volume", "ycp"):
+        if col in work.columns:
+            work[col] = work[col].apply(parse_ohlcv_float)
+
+    if "ltp" in work.columns:
+        ltp_series = work["ltp"].apply(parse_ohlcv_float)
+        work["close"] = work["close"].where(work["close"] > 0, ltp_series)
+    if "ycp" in work.columns:
+        work["close"] = work["close"].where(work["close"] > 0, work["ycp"])
+
+    work = work[work["close"] > 0].copy()
+    if len(work) == 0:
+        return None
+
+    if "open" not in work.columns:
+        work["open"] = work["close"]
+    else:
+        work["open"] = work["open"].where(work["open"] > 0, work["close"])
+
+    if "high" not in work.columns:
+        work["high"] = work[["open", "close"]].max(axis=1)
+    else:
+        work["high"] = work["high"].where(work["high"] > 0, work[["open", "close"]].max(axis=1))
+        work["high"] = work[["high", "open", "close"]].max(axis=1)
+
+    if "low" not in work.columns:
+        work["low"] = work[["open", "close"]].min(axis=1)
+    else:
+        work["low"] = work["low"].where(work["low"] > 0, work[["open", "close"]].min(axis=1))
+        work["low"] = work[["low", "open", "close"]].min(axis=1)
+
+    if "volume" not in work.columns:
+        work["volume"] = 0.0
+    else:
+        work["volume"] = work["volume"].clip(lower=0.0)
+
+    if "date" in work.columns:
+        work["date"] = pd.to_datetime(work["date"], errors="coerce")
+        work = work.dropna(subset=["date"]).copy()
+        if len(work) == 0:
+            return None
+        work["date"] = work["date"].dt.strftime("%Y-%m-%d")
+        work = work.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+    else:
+        today = get_bst_now().date()
+        work["date"] = [
+            (today - dt.timedelta(days=len(work) - 1 - i)).isoformat()
+            for i in range(len(work))
+        ]
+
+    return work[["date", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
+
+
+def merge_quote_into_ohlcv_df(
+    hist_df: pd.DataFrame | None,
+    quote: dict[str, Any] | None,
+    *,
+    session: dict[str, Any] | None = None,
+    locked_date: str | None = None,
+) -> pd.DataFrame | None:
+    """
+    Canonical quote-to-history merger shared by backend/main.py and scripts/generate_daily_picks.py.
+    Prevents duplicate session candles during locked/pre-open/holiday windows so live /api/analyze
+    matches the locked snapshot identically.
+    """
+    norm_hist = normalize_ohlcv_df(hist_df)
+    if not quote:
+        return norm_hist
+
+    close_p = parse_ohlcv_float(quote.get("close") or quote.get("ltp"))
+    if close_p <= 0:
+        return norm_hist
+
+    active_session = session or get_bd_market_session()
+    is_live = bool(active_session.get("is_live"))
+    effective_locked_date = (locked_date or get_locked_trading_date().isoformat())[:10]
+
+    ycp = parse_ohlcv_float(quote.get("ycp")) or close_p
+    raw_open = parse_ohlcv_float(quote.get("open"))
+    open_p = raw_open or ycp or close_p
+    raw_high = parse_ohlcv_float(quote.get("high"))
+    raw_low = parse_ohlcv_float(quote.get("low"))
+    high_p = max(raw_high, open_p, close_p)
+    low_p = min(raw_low, open_p, close_p) if raw_low > 0 else min(open_p, close_p)
+    vol = max(0.0, parse_ohlcv_float(quote.get("volume")))
+    is_synthetic_ohlc = bool(quote.get("synthetic_ohlc"))
+
+    default_quote_date = get_bst_now().date().isoformat() if is_live else effective_locked_date
+    quote_date = str(quote.get("date") or default_quote_date)[:10]
+    if not is_live and quote_date > effective_locked_date:
+        quote_date = effective_locked_date
+
+    if norm_hist is None or len(norm_hist) == 0:
+        return normalize_ohlcv_df(build_manual_ohlcv_frame(open_p, high_p, low_p, close_p, ycp, vol))
+
+    work = norm_hist.copy()
+    last_date = str(work.iloc[-1]["date"])[:10]
+    last_close = float(work.iloc[-1]["close"])
+    last_open = float(work.iloc[-1]["open"])
+    last_high = float(work.iloc[-1]["high"])
+    last_low = float(work.iloc[-1]["low"])
+    last_vol = float(work.iloc[-1]["volume"])
+
+    is_identical_closing_bar = (
+        abs(close_p - last_close) <= 1e-6
+        and (vol <= 0 or abs(vol - last_vol) <= 1e-6)
+        and (is_synthetic_ohlc or (abs(open_p - last_open) <= 1e-6 and abs(high_p - last_high) <= 1e-6 and abs(low_p - last_low) <= 1e-6))
+    )
+
+    if quote_date > last_date:
+        # Never append a duplicate candle when off-market or when the quote mirrors the latest closing bar
+        if (not is_live and abs(close_p - last_close) <= 1e-6 and (vol <= 0 or abs(vol - last_vol) <= 1e-6)) or is_identical_closing_bar:
+            pass
+        elif abs(close_p - last_close) > 1e-6 or vol > 0:
+            new_row = pd.DataFrame(
+                [{"date": quote_date, "open": open_p, "high": high_p, "low": low_p, "close": close_p, "volume": vol}]
+            )
+            work = pd.concat([work, new_row], ignore_index=True)
+        else:
+            work.iloc[-1, work.columns.get_loc("close")] = close_p
+    elif quote_date == last_date:
+        if raw_open > 0 and not is_synthetic_ohlc:
+            work.iloc[-1, work.columns.get_loc("open")] = open_p
+        work.iloc[-1, work.columns.get_loc("high")] = max(last_high, high_p, close_p)
+        work.iloc[-1, work.columns.get_loc("low")] = (
+            min(last_low, low_p, close_p) if last_low > 0 else min(low_p, close_p)
+        )
+        work.iloc[-1, work.columns.get_loc("close")] = close_p
+        if vol > 0:
+            work.iloc[-1, work.columns.get_loc("volume")] = vol
+    else:
+        # Update the latest bar only with richer closing bounds (never overwrite real highs/lows with synthetic bounds)
+        work.iloc[-1, work.columns.get_loc("close")] = close_p
+        work.iloc[-1, work.columns.get_loc("high")] = max(last_high, high_p, close_p)
+        work.iloc[-1, work.columns.get_loc("low")] = (
+            min(last_low, low_p, close_p) if last_low > 0 else min(low_p, close_p)
+        )
+        if vol > 0:
+            work.iloc[-1, work.columns.get_loc("volume")] = vol
+
+    return normalize_ohlcv_df(work)
+
+
 def build_manual_ohlcv_frame(
     open_price: float,
     high_price: float,
@@ -575,7 +771,7 @@ def build_top_pick_entry(full: dict[str, Any], exchange: str = "DSE") -> dict[st
 
 def select_genuine_top_picks(
     candidates: list[dict[str, Any]],
-    limit: int | None = TOP_PICKS_LIMIT,
+    limit: int | None = None,
 ) -> list[dict[str, Any]]:
     """
     Strictly select ONLY genuine Strong Bullish stocks passing EVERY real-time filter:

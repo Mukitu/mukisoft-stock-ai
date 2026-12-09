@@ -77,9 +77,10 @@ export function useTopPicks() {
     let active = true;
     void fetchLiveTopPicksFromApi(20_000).then((liveResult) => {
       if (active && liveResult && liveResult.picks.length > 0) {
-        queryClient.setQueryData<TopPicksResponse | undefined>(queryKey, (prev) =>
-          shouldAdoptLiveTopPicks(prev, liveResult) ? liveResult : prev
-        );
+        queryClient.setQueryData<TopPicksResponse | undefined>(queryKey, (prev) => {
+          const baseline = prev ?? readCachedTopPicks() ?? undefined;
+          return shouldAdoptLiveTopPicks(baseline, liveResult) ? liveResult : prev;
+        });
       }
     });
     return () => {
@@ -91,7 +92,7 @@ export function useTopPicks() {
   const refetchLive = async () => {
     const liveResult = await fetchLiveTopPicksFromApi(20_000);
     if (liveResult && liveResult.picks.length > 0) {
-      const current = queryClient.getQueryData<TopPicksResponse>(queryKey);
+      const current = queryClient.getQueryData<TopPicksResponse>(queryKey) ?? readCachedTopPicks() ?? undefined;
       if (shouldAdoptLiveTopPicks(current, liveResult)) {
         queryClient.setQueryData(queryKey, liveResult);
         return liveResult;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type For
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Check, ExternalLink, FileUp, Lock, RefreshCw, Trash2, TrendingUp } from 'lucide-react';
-import type { Exchange, ManualStockPayload, StockAnalysis } from '../types/market';
+import type { Exchange, ManualStockPayload, StockAnalysis, TopPick } from '../types/market';
 import {
   useDocumentAnalysisMutation,
   useManualAnalysisMutation,
@@ -23,10 +23,14 @@ import {
   DataUnavailableError,
   LIVE_FEED_WAITING_BN,
   StockNotFoundError,
+  getEdgeCachedStockAnalysis,
+  getEdgeCachedStockAnalysisSync,
 } from '../services/apiClient';
 import { QuotaExceededError } from '../services/quotaService';
+import { getBDMarketSession } from '../utils/bdMarketSession';
 import {
   formatStrongBuyConsensusLine,
+  synchronizeAnalysisWithDailyPick,
   toBanglaDigits,
 } from '../utils/quantConsensus';
 import {
@@ -209,9 +213,73 @@ export function AnalyzerPage() {
   }, [isFetching, isAuthorizingQuota]);
 
   const isQuotaBlocked = !isSubscribed && (quotaBlocked || queryError instanceof QuotaExceededError);
-  const currentAnalysis: StockAnalysis | undefined = isQuotaBlocked
+  const isPickBuyMode = searchParams.get('pick') === 'buy';
+  const sessionInfo = getBDMarketSession();
+  const matchedPick: TopPick | undefined = picksData?.picks?.find(
+    (p) =>
+      p.symbol === activeQuery.symbol &&
+      (p.exchange === activeQuery.exchange || isPickBuyMode)
+  );
+  const shouldSyncWithDailyPick =
+    Boolean(matchedPick) &&
+    !overrideAnalysis &&
+    (isPickBuyMode || !sessionInfo.is_live || picksData?.source === 'live_api');
+
+  const [edgePickAnalysis, setEdgePickAnalysis] = useState<StockAnalysis | undefined>(() =>
+    activeQuery.symbol
+      ? getEdgeCachedStockAnalysisSync(activeQuery.symbol, activeQuery.exchange) ?? undefined
+      : undefined
+  );
+
+  useEffect(() => {
+    if (!shouldSyncWithDailyPick || !activeQuery.symbol) {
+      setEdgePickAnalysis(undefined);
+      return;
+    }
+    const syncHit = getEdgeCachedStockAnalysisSync(activeQuery.symbol, activeQuery.exchange);
+    if (syncHit) {
+      setEdgePickAnalysis(syncHit);
+      return;
+    }
+    let active = true;
+    void getEdgeCachedStockAnalysis(activeQuery.symbol, activeQuery.exchange).then((cached) => {
+      if (active && cached) {
+        setEdgePickAnalysis(cached);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [shouldSyncWithDailyPick, activeQuery.symbol, activeQuery.exchange]);
+
+  const rawCurrentAnalysis: StockAnalysis | undefined = isQuotaBlocked
     ? undefined
     : overrideAnalysis || liveAnalysis;
+
+  const currentAnalysis: StockAnalysis | undefined = (() => {
+    if (!rawCurrentAnalysis) return undefined;
+    if (!shouldSyncWithDailyPick || !matchedPick) return rawCurrentAnalysis;
+
+    const matchesPick = (cand: StockAnalysis | undefined): boolean =>
+      Boolean(
+        cand &&
+          cand.bull_votes === matchedPick.bull_votes &&
+          Math.abs(cand.current_price - matchedPick.price) < 0.01 &&
+          Math.abs(cand.target_price - matchedPick.target_price) < 0.01
+      );
+
+    // If live /api/analyze differs from the locked daily pick while the edge cache matches it
+    // (preserving the exact 20-indicator breakdown and 260D chart history), prefer the edge cache base.
+    const baseAnalysis =
+      !matchesPick(rawCurrentAnalysis) && matchesPick(edgePickAnalysis)
+        ? {
+            ...edgePickAnalysis!,
+            intraday_history: rawCurrentAnalysis.intraday_history ?? edgePickAnalysis!.intraday_history,
+          }
+        : rawCurrentAnalysis;
+
+    return synchronizeAnalysisWithDailyPick(baseAnalysis, matchedPick);
+  })();
 
   const authorizeLiveSymbol = useCallback(
     async (sym: string, exch: Exchange): Promise<boolean> => {
@@ -538,7 +606,11 @@ export function AnalyzerPage() {
       setExchange(action.exchange);
       setActiveQuery({ symbol: action.symbol, exchange: action.exchange });
       setAuthorizedKey(`${action.exchange}:${action.symbol}`);
-      setSearchParams({ symbol: action.symbol, exchange: action.exchange });
+      setSearchParams({
+        symbol: action.symbol,
+        exchange: action.exchange,
+        ...(isPickBuyMode ? { pick: 'buy' } : {}),
+      });
     } else if (action.type === 'manual') {
       void executeManualAnalysis(action.payload, true);
     } else if (action.type === 'document') {
@@ -1047,7 +1119,7 @@ export function AnalyzerPage() {
             />
           </div>
 
-          {/* Dedicated Off-Screen 1200px Desktop Clone for Consistent PNG/PDF Capture */}
+          {/* Dedicated Off-Screen 1280px Stage + 1200px Desktop Clone for Consistent PNG/PDF Capture */}
           {isExporting &&
             typeof document !== 'undefined' &&
             createPortal(
@@ -1056,10 +1128,10 @@ export function AnalyzerPage() {
                 style={{
                   position: 'fixed',
                   top: 0,
-                  left: 0,
-                  width: 0,
-                  height: 0,
-                  overflow: 'hidden',
+                  left: '-10000px',
+                  width: '1280px',
+                  minWidth: '1280px',
+                  maxWidth: '1280px',
                   pointerEvents: 'none',
                   zIndex: -1,
                 }}

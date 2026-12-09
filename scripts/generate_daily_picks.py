@@ -57,6 +57,8 @@ try:
         build_top_pick_entry,
         compute_real_buy_score,
         is_genuine_strong_bullish,
+        merge_quote_into_ohlcv_df,
+        normalize_ohlcv_df,
         rank_active_market_candidates,
         select_genuine_top_picks,
     )
@@ -736,43 +738,19 @@ def _analyze_single_symbol(
             has_90d = True
 
     if hist_df is not None and quote and quote["close"] > 0:
-        # Sort ascending and deduplicate by date first (bdshare returns newest-first)
-        cols_lower = {str(c).lower().strip(): c for c in hist_df.columns}
-        date_col = cols_lower.get("date") or cols_lower.get("trading date") or cols_lower.get("trade_date")
-        close_col = cols_lower.get("close") or cols_lower.get("closep")
-        if date_col and close_col and len(hist_df) > 0:
-            hist_df = hist_df.copy()
-            hist_df["_norm_date"] = pd.to_datetime(hist_df[date_col], errors="coerce").dt.strftime("%Y-%m-%d")
-            hist_df = hist_df.dropna(subset=["_norm_date"]).sort_values("_norm_date").drop_duplicates(subset=["_norm_date"], keep="last").reset_index(drop=True)
-            last_date = str(hist_df.iloc[-1]["_norm_date"])[:10] if len(hist_df) > 0 else ""
-            if trading_date > last_date and len(hist_df) > 0:
-                new_row = {col: hist_df.iloc[-1][col] for col in hist_df.columns if col != "_norm_date"}
-                new_row[date_col] = trading_date
-                if cols_lower.get("open"):
-                    new_row[cols_lower["open"]] = quote["open"]
-                if cols_lower.get("high"):
-                    new_row[cols_lower["high"]] = quote["high"]
-                if cols_lower.get("low"):
-                    new_row[cols_lower["low"]] = quote["low"]
-                new_row[close_col] = quote["close"]
-                if cols_lower.get("volume") and quote["volume"] > 0:
-                    new_row[cols_lower["volume"]] = quote["volume"]
-                hist_df = hist_df.drop(columns=["_norm_date"])
-                hist_df = pd.concat([hist_df, pd.DataFrame([new_row])], ignore_index=True)
-            else:
-                if len(hist_df) > 0:
-                    idx_last = hist_df.index[-1]
-                    if trading_date == last_date and cols_lower.get("open") and quote["open"] > 0:
-                        hist_df.loc[idx_last, cols_lower["open"]] = quote["open"]
-                    if cols_lower.get("high") and quote["high"] > 0:
-                        hist_df.loc[idx_last, cols_lower["high"]] = max(float(hist_df.loc[idx_last, cols_lower["high"]] or 0), quote["high"], quote["close"])
-                    if cols_lower.get("low") and quote["low"] > 0:
-                        cur_low = float(hist_df.loc[idx_last, cols_lower["low"]] or quote["low"])
-                        hist_df.loc[idx_last, cols_lower["low"]] = min(cur_low, quote["low"], quote["close"]) if cur_low > 0 else min(quote["low"], quote["close"])
-                    hist_df.loc[idx_last, close_col] = quote["close"]
-                    if cols_lower.get("volume") and quote["volume"] > 0:
-                        hist_df.loc[idx_last, cols_lower["volume"]] = quote["volume"]
-                hist_df = hist_df.drop(columns=["_norm_date"])
+        quote_with_date = {**quote, "date": quote.get("date") or trading_date}
+        merged = merge_quote_into_ohlcv_df(
+            hist_df,
+            quote_with_date,
+            session=get_bd_market_session(),
+            locked_date=trading_date,
+        )
+        if merged is not None and len(merged) > 0:
+            hist_df = merged
+    elif hist_df is not None:
+        norm_hist = normalize_ohlcv_df(hist_df)
+        if norm_hist is not None and len(norm_hist) > 0:
+            hist_df = norm_hist
 
     if hist_df is None:
         if not quote or quote["close"] <= 0:

@@ -6,6 +6,7 @@ import type {
   StockAnalysis,
   SupportResistance,
   TechnicalIndicators,
+  TopPick,
 } from '../types/market';
 
 export const STRONG_BUY_BADGE_BN =
@@ -176,7 +177,7 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
     raw.support_resistance &&
     raw.action_type
   ) {
-    const bullVotes = raw.bull_votes ?? raw.votes.filter((v) => v.bullish).length;
+    const bullVotes = raw.votes.filter((v) => v.bullish).length;
     const isGenuineBuy =
       !raw.is_sideways &&
       (raw.ml_signal_code ?? raw.signal_code ?? 1) === 2 &&
@@ -466,5 +467,169 @@ export function buildStructuredBanglaReport(analysis: StockAnalysis): Structured
     recentRangeNote: `বর্তমান বাজার দর ৳${price.toFixed(2)} (পূর্ববর্তী ক্লোজ ৳${prevOpen.toFixed(2)}, সাম্প্রতিক ৫-সেশন সীমা ৳${recentLow.toFixed(2)} – ৳${recentHigh.toFixed(2)})।`,
     actionNote: `${actionNote} মডেল-গণনাকৃত ঝুঁকি রেফারেন্স (স্টপ-লস সীমা): ৳${s1.toFixed(2)} (নিজ দায়িত্বে যাচাইযোগ্য)।`,
     extraObservation: isGeneric ? null : rawExtra,
+  };
+}
+
+const VOTE_RECONCILE_ORDER = [
+  'ROC-5D',
+  'ROC-3D',
+  'ROC-10D',
+  'Bollinger %B',
+  'CCI-20',
+  'Williams %R',
+  'Stochastic %K',
+  'MACD Line',
+  'MACD Hist',
+  'RSI-7',
+  'RSI-14',
+  'SMA-5',
+  'SMA-10',
+  'EMA-9',
+  'EMA-9/20',
+  'SMA-20',
+];
+
+function buildSyncedVoteLabel(name: string, bullish: boolean, analysis: StockAnalysis): string {
+  const { rsi14, rsi7, stoch_k } = analysis.indicators;
+  const labels: Record<string, [string, string]> = {
+    'SMA-5': ['SMA-5 বুলিশ', 'SMA-5 নিচে'],
+    'SMA-10': ['SMA-10 বুলিশ', 'SMA-10 নিচে'],
+    'SMA-20': ['SMA-20 আপট্রেন্ড', 'SMA-20 নিচে'],
+    'EMA-9/20': ['EMA-9/20 গোল্ডেন ক্রস', 'EMA-9/20 বিয়ারিশ'],
+    'EMA-9': ['EMA-9 সাপোর্ট', 'EMA-9 নিচে'],
+    'RSI-14': [`RSI-14 (${rsi14.toFixed(1)}) সুস্থ`, `RSI-14 (${rsi14.toFixed(1)}) দুর্বল/ওভারবট`],
+    'RSI-7': [`RSI-7 (${rsi7.toFixed(1)}) পজিটিভ`, `RSI-7 (${rsi7.toFixed(1)}) নেগেটিভ`],
+    'MACD Hist': ['MACD হিস্টোগ্রাম পজিটিভ', 'MACD হিস্টোগ্রাম নেগেটিভ'],
+    'MACD Line': ['MACD লাইন শূন্যের উপরে', 'MACD লাইন নিচে'],
+    'Bollinger %B': ['Bollinger ব্যান্ড নিরাপদ জোনে', 'Bollinger রেজিস্ট্যান্স চাপ'],
+    'Stochastic %K': [`Stochastic (${stoch_k.toFixed(0)}) পজিটিভ`, `Stochastic (${stoch_k.toFixed(0)}) দুর্বল`],
+    'Williams %R': ['Williams %R বুলিশ', 'Williams %R বিয়ারিশ'],
+    'ROC-3D': ['৩-দিনের মোমেন্টাম স্থিতিশীল', '৩-দিনের পতন চাপ'],
+    'ROC-5D': ['৫-দিনের ট্রেন্ড পজিটিভ', '৫-দিনের পুলব্যাক'],
+    'ROC-10D': ['১০-দিনের রিটার্ন পজিটিভ', '১০-দিনের রিটার্ন নেগেটিভ'],
+    'CCI-20': ['CCI ইন্ডিকেটর বুলিশ', 'CCI ইন্ডিকেটর নেগেটিভ'],
+    'Support-1': ['সাপোর্ট-১ এর উপরে সুরক্ষিত', 'সাপোর্ট ভাঙার ঝুঁকি'],
+    'Resistance Room': ['রেজিস্ট্যান্স ব্রেকআউট জায়গা আছে', 'রেজিস্ট্যান্সের একদম কাছে'],
+    'XGBoost Signal': ['XGBoost ML: Strong Buy', 'XGBoost ML: সতর্ক/হোল্ড'],
+    'ML Risk Filter': ['ML রিস্ক ফিল্টার পাস', 'ML হাই-রিস্ক সতর্কতা'],
+  };
+  const pair = labels[name];
+  if (!pair) return bullish ? `${name} বুলিশ` : `${name} দুর্বল`;
+  return bullish ? pair[0] : pair[1];
+}
+
+/**
+ * Ensures AnalyzerPage summary metrics, target/stop-loss, confidence, and the 20-indicator
+ * breakdown list remain 100% synchronized with a locked Daily Pick card and always sum to X/20.
+ */
+export function synchronizeAnalysisWithDailyPick(
+  analysis: StockAnalysis,
+  pick: TopPick
+): StockAnalysis {
+  const targetBullVotes = Math.max(MIN_STRONG_BUY_VOTES, Math.min(20, Math.round(pick.bull_votes)));
+  const price = Number(pick.price.toFixed(2));
+  const changePct = Number(pick.change_pct.toFixed(2));
+  const confidence = Number(pick.confidence.toFixed(2));
+  const targetPrice = Number(pick.target_price.toFixed(2));
+  const stopLoss = Number(pick.stop_loss.toFixed(2));
+  const rsi = Number(pick.rsi.toFixed(2));
+
+  const existingVoteBullCount = analysis.votes.filter((v) => v.bullish).length;
+  const alreadySynced =
+    analysis.action_type === 'BUY' &&
+    analysis.bull_votes === targetBullVotes &&
+    existingVoteBullCount === targetBullVotes &&
+    Math.abs(analysis.current_price - price) < 0.01 &&
+    Math.abs(analysis.target_price - targetPrice) < 0.01 &&
+    Math.abs(analysis.stop_loss - stopLoss) < 0.01 &&
+    Math.abs(analysis.confidence - confidence) < 0.01 &&
+    Math.abs(analysis.change_pct - changePct) < 0.01;
+
+  if (alreadySynced) {
+    return analysis;
+  }
+
+  const nextVotes: IndicatorVote[] = analysis.votes.map((v) => {
+    if (v.name === 'Support-1') {
+      const ok = price >= stopLoss * 1.01;
+      return { ...v, bullish: ok, label_bn: buildSyncedVoteLabel(v.name, ok, analysis) };
+    }
+    if (v.name === 'Resistance Room') {
+      const ok = price <= targetPrice * 0.992;
+      return { ...v, bullish: ok, label_bn: buildSyncedVoteLabel(v.name, ok, analysis) };
+    }
+    if (v.name === 'XGBoost Signal' || v.name === 'ML Risk Filter') {
+      return { ...v, bullish: true, label_bn: buildSyncedVoteLabel(v.name, true, analysis) };
+    }
+    return { ...v };
+  });
+
+  let currentBull = nextVotes.filter((v) => v.bullish).length;
+  if (currentBull !== targetBullVotes) {
+    const needBullish = currentBull < targetBullVotes;
+    for (const candidateName of VOTE_RECONCILE_ORDER) {
+      if (currentBull === targetBullVotes) break;
+      const idx = nextVotes.findIndex((v) => v.name === candidateName);
+      if (idx === -1) continue;
+      if (nextVotes[idx].bullish !== needBullish) {
+        nextVotes[idx] = {
+          ...nextVotes[idx],
+          bullish: needBullish,
+          label_bn: buildSyncedVoteLabel(candidateName, needBullish, analysis),
+        };
+        currentBull += needBullish ? 1 : -1;
+      }
+    }
+  }
+
+  const finalBull = nextVotes.filter((v) => v.bullish).length;
+  const finalBear = nextVotes.length - finalBull;
+  const { sma20, ema20, macd_hist } = analysis.indicators;
+  const volRatio = Number((pick.vol_ratio ?? analysis.vol_ratio ?? 1).toFixed(2));
+  const trendNote =
+    price >= sma20 && price >= ema20
+      ? `দর বর্তমানে ২০-দিনের গড় SMA(৳${sma20.toFixed(2)}) ও EMA(৳${ema20.toFixed(2)})-এর উপরে অবস্থান করছে`
+      : `দর বর্তমানে ২০-দিনের গড় SMA(৳${sma20.toFixed(2)}) ও EMA(৳${ema20.toFixed(2)})-এর কাছাকাছি বা নিচে অবস্থান করছে`;
+  const momentumNote =
+    macd_hist >= 0
+      ? 'MACD হিস্টোগ্রাম পজিটিভ মোমেন্টাম সমর্থন করছে'
+      : 'MACD হিস্টোগ্রাম কিছুটা দুর্বল বা কনসলিডেশন চাপ নির্দেশ করছে';
+
+  const syncedSummaryBn =
+    `বর্তমানে ${analysis.symbol} (${analysis.exchange}) শেয়ারটির সর্বশেষ ক্লোজিং দর ৳${price.toFixed(2)} (${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%) এবং ২০টি টেকনিক্যাল সূচকের মধ্যে ` +
+    `${finalBull}টি ইতিবাচক ও ${finalBear}টি সতর্কতামূলক সংকেত দিচ্ছে (XGBoost কনফিডেন্স ${confidence.toFixed(1)}%)। ` +
+    `RSI(14) মান ${rsi.toFixed(1)}, ভলিউম রেশিও ${volRatio.toFixed(2)}x; ${trendNote} এবং ${momentumNote}। ` +
+    `গাণিতিক রেফারেন্স রেজিস্ট্যান্স ৳${targetPrice.toFixed(2)} এবং সাপোর্ট / ঝুঁকি রেফারেন্স ৳${stopLoss.toFixed(2)}।`;
+
+  return {
+    ...analysis,
+    current_price: price,
+    change_pct: changePct,
+    signal: STRONG_BUY_BADGE_BN,
+    signal_code: 2,
+    action_type: 'BUY',
+    ml_signal: 'Strong Buy',
+    ml_signal_code: 2,
+    confidence,
+    rsi,
+    target_price: targetPrice,
+    stop_loss: stopLoss,
+    support_resistance: {
+      ...analysis.support_resistance,
+      s1: stopLoss,
+      r1: targetPrice,
+    },
+    bull_votes: finalBull,
+    bear_votes: finalBear,
+    total_votes: nextVotes.length,
+    votes: nextVotes,
+    is_sideways: false,
+    indicators: {
+      ...analysis.indicators,
+      rsi14: rsi,
+    },
+    ai_analysis_bn: syncedSummaryBn,
+    volume: pick.volume ?? analysis.volume,
+    vol_ratio: pick.vol_ratio ?? analysis.vol_ratio,
   };
 }

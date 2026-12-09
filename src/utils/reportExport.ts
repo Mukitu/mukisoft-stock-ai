@@ -93,6 +93,7 @@ function loadImageDimensions(
   });
 }
 
+const DESKTOP_WINDOW_WIDTH = 1280;
 const DESKTOP_REPORT_WIDTH = 1200;
 const EXPORT_PIXEL_RATIO = 2;
 
@@ -144,30 +145,21 @@ async function ensureWebFontsReady(): Promise<void> {
 }
 
 /**
- * Clones a report element into an off-screen fixed 1200px desktop container when needed
- * so mobile viewports capture the exact desktop layout without touching the visible UI.
+ * Clones a report element into an off-screen 1280px desktop stage with enforced 1200px layout width
+ * so mobile viewports capture the exact desktop layout without touching or flickering the visible UI.
  */
 function mountOffscreenDesktopClone(element: HTMLElement): {
   target: HTMLElement;
   cleanup: () => void;
 } {
-  const isAlreadyDesktopOffscreen =
-    element.dataset.exportOffscreen === 'true' &&
-    element.classList.contains('export-mode') &&
-    Math.round(element.getBoundingClientRect().width) === DESKTOP_REPORT_WIDTH;
-
-  if (isAlreadyDesktopOffscreen) {
-    return { target: element, cleanup: () => {} };
-  }
-
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   host.style.position = 'fixed';
   host.style.top = '0';
-  host.style.left = '0';
-  host.style.width = '0';
-  host.style.height = '0';
-  host.style.overflow = 'hidden';
+  host.style.left = '-10000px';
+  host.style.width = `${DESKTOP_WINDOW_WIDTH}px`;
+  host.style.minWidth = `${DESKTOP_WINDOW_WIDTH}px`;
+  host.style.maxWidth = `${DESKTOP_WINDOW_WIDTH}px`;
   host.style.pointerEvents = 'none';
   host.style.zIndex = '-1';
 
@@ -176,6 +168,7 @@ function mountOffscreenDesktopClone(element: HTMLElement): {
   clone.style.width = `${DESKTOP_REPORT_WIDTH}px`;
   clone.style.minWidth = `${DESKTOP_REPORT_WIDTH}px`;
   clone.style.maxWidth = `${DESKTOP_REPORT_WIDTH}px`;
+  clone.style.margin = '0';
   clone.style.boxSizing = 'border-box';
 
   const sourceCanvases = element.querySelectorAll('canvas');
@@ -216,8 +209,8 @@ async function captureIsolatedReportPng(element: HTMLElement): Promise<{
     await waitForNextFrames();
 
     const rect = target.getBoundingClientRect();
-    const safeWidth = Math.max(DESKTOP_REPORT_WIDTH, Math.round(rect.width));
-    const safeHeight = Math.max(1, Math.round(rect.height));
+    const safeWidth = DESKTOP_REPORT_WIDTH;
+    const safeHeight = Math.max(1, Math.ceil(Math.max(rect.height, target.scrollHeight)));
     const pixelRatio = EXPORT_PIXEL_RATIO;
 
     const captureStyle: Partial<CSSStyleDeclaration> = {
@@ -236,7 +229,11 @@ async function captureIsolatedReportPng(element: HTMLElement): Promise<{
       );
 
     const { toPng } = await import('html-to-image');
-    const baseOptions = {
+    type DesktopCaptureOptions = NonNullable<Parameters<typeof toPng>[1]> & {
+      windowWidth: number;
+    };
+    const baseOptions: DesktopCaptureOptions = {
+      windowWidth: DESKTOP_WINDOW_WIDTH,
       width: safeWidth,
       height: safeHeight,
       canvasWidth: safeWidth,

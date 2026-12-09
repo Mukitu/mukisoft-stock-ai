@@ -78,6 +78,8 @@ if __package__:
         build_top_pick_entry,
         compute_real_buy_score,
         is_genuine_strong_bullish,
+        merge_quote_into_ohlcv_df,
+        normalize_ohlcv_df,
         rank_active_market_candidates,
         select_genuine_top_picks,
     )
@@ -115,6 +117,8 @@ else:
         build_top_pick_entry,
         compute_real_buy_score,
         is_genuine_strong_bullish,
+        merge_quote_into_ohlcv_df,
+        normalize_ohlcv_df,
         rank_active_market_candidates,
         select_genuine_top_picks,
     )
@@ -1096,88 +1100,7 @@ def _symbol_cache_path(exchange: str, symbol: str) -> Path:
 
 
 def _normalize_ohlcv_df(df: pd.DataFrame | None) -> pd.DataFrame | None:
-    if df is None or len(df) == 0:
-        return None
-
-    work = df.copy()
-    work.columns = [str(c).lower().strip() for c in work.columns]
-
-    rename_map: dict[str, str] = {}
-    for col in list(work.columns):
-        if col in {"date", "trading date", "trade_date"}:
-            rename_map[col] = "date"
-        elif col in {"open", "openp", "open_price"}:
-            rename_map[col] = "open"
-        elif col in {"high", "high_price"}:
-            rename_map[col] = "high"
-        elif col in {"low", "low_price"}:
-            rename_map[col] = "low"
-        elif col in {"close", "closep", "close_price"}:
-            rename_map[col] = "close"
-        elif col in {"ltp", "last_traded_price"} and "close" not in work.columns:
-            rename_map[col] = "close"
-        elif col in {"volume", "vol"}:
-            rename_map[col] = "volume"
-        elif col in {"ycp", "yesterday_close"}:
-            rename_map[col] = "ycp"
-    if rename_map:
-        work = work.rename(columns=rename_map)
-
-    if "close" not in work.columns:
-        return None
-
-    for col in ("open", "high", "low", "close", "volume", "ycp"):
-        if col in work.columns:
-            work[col] = work[col].apply(_parse_float)
-
-    # Replace zero close with ltp or ycp if present
-    if "ltp" in work.columns:
-        ltp_series = work["ltp"].apply(_parse_float)
-        work["close"] = work["close"].where(work["close"] > 0, ltp_series)
-    if "ycp" in work.columns:
-        work["close"] = work["close"].where(work["close"] > 0, work["ycp"])
-
-    work = work[work["close"] > 0].copy()
-    if len(work) == 0:
-        return None
-
-    if "open" not in work.columns:
-        work["open"] = work["close"]
-    else:
-        work["open"] = work["open"].where(work["open"] > 0, work["close"])
-
-    if "high" not in work.columns:
-        work["high"] = work[["open", "close"]].max(axis=1)
-    else:
-        work["high"] = work["high"].where(work["high"] > 0, work[["open", "close"]].max(axis=1))
-        work["high"] = work[["high", "open", "close"]].max(axis=1)
-
-    if "low" not in work.columns:
-        work["low"] = work[["open", "close"]].min(axis=1)
-    else:
-        work["low"] = work["low"].where(work["low"] > 0, work[["open", "close"]].min(axis=1))
-        work["low"] = work[["low", "open", "close"]].min(axis=1)
-
-    if "volume" not in work.columns:
-        work["volume"] = 0.0
-    else:
-        work["volume"] = work["volume"].clip(lower=0.0)
-
-    if "date" in work.columns:
-        work["date"] = pd.to_datetime(work["date"], errors="coerce")
-        work = work.dropna(subset=["date"]).copy()
-        if len(work) == 0:
-            return None
-        work["date"] = work["date"].dt.strftime("%Y-%m-%d")
-        work = work.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
-    else:
-        today = get_bst_now().date()
-        work["date"] = [
-            (today - dt.timedelta(days=len(work) - 1 - i)).isoformat()
-            for i in range(len(work))
-        ]
-
-    return work[["date", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
+    return normalize_ohlcv_df(df)
 
 
 def save_symbol_ohlcv_cache(
@@ -1272,27 +1195,47 @@ def _seed_cache_from_edge_ml_snapshot() -> None:
                 if exch not in {"DSE", "CSE"} or not SYMBOL_REGEX.match(sym):
                     continue
                 price = _parse_float(item.get("current_price"))
+                history = item.get("chart_history")
+                last_bar = history[-1] if isinstance(history, list) and history and isinstance(history[-1], dict) else None
                 if price > 0 and sym not in _WARM_SYMBOL_LOOKUP[exch]:
                     chg_pct = round(_parse_float(item.get("change_pct")), 2)
                     ycp = round(price / (1.0 + chg_pct / 100.0), 2) if abs(1.0 + chg_pct / 100.0) > 1e-6 else price
+                    bar_date = str(last_bar.get("date") or today_iso)[:10] if last_bar else today_iso
+                    bar_open = _parse_float(last_bar.get("open")) if last_bar else 0.0
+                    bar_high = _parse_float(last_bar.get("high")) if last_bar else 0.0
+                    bar_low = _parse_float(last_bar.get("low")) if last_bar else 0.0
+                    bar_vol = _parse_float(last_bar.get("volume")) if last_bar else 0.0
                     _WARM_SYMBOL_LOOKUP[exch][sym] = {
-                        "date": today_iso,
+                        "date": bar_date,
                         "ltp": price,
-                        "open": ycp,
-                        "high": max(price, ycp),
-                        "low": min(price, ycp),
+                        "open": bar_open if bar_open > 0 else ycp,
+                        "high": max(bar_high, price) if bar_high > 0 else max(price, ycp),
+                        "low": min(bar_low, price) if bar_low > 0 else min(price, ycp),
                         "close": price,
                         "ycp": ycp,
                         "change_pct": chg_pct,
-                        "volume": _parse_float(item.get("volume")),
+                        "volume": bar_vol if bar_vol > 0 else _parse_float(item.get("volume")),
                         "updated_ts": 0.0,
                         "is_locked_cycle": is_locked_cycle,
+                        "synthetic_ohlc": bar_open <= 0 or bar_high <= 0 or bar_low <= 0,
                     }
                     seeded_quotes += 1
-                history = item.get("chart_history")
                 if isinstance(history, list) and len(history) >= 5:
                     cache_path = _symbol_cache_path(exch, sym)
-                    if not cache_path.exists():
+                    should_seed_disk = not cache_path.exists()
+                    if not should_seed_disk and is_locked_cycle:
+                        existing_meta = load_symbol_ohlcv_cache_with_meta(exch, sym)
+                        if existing_meta is not None:
+                            ex_df = existing_meta[0]
+                            ex_last = str(ex_df.iloc[-1]["date"])[:10] if len(ex_df) > 0 else ""
+                            has_dup_tail = (
+                                len(ex_df) >= 2
+                                and abs(float(ex_df.iloc[-1]["close"]) - float(ex_df.iloc[-2]["close"])) <= 1e-6
+                                and abs(float(ex_df.iloc[-1]["volume"]) - float(ex_df.iloc[-2]["volume"])) <= 1e-6
+                            )
+                            if ex_last < today_iso or (ex_last > locked_date_iso and has_dup_tail):
+                                should_seed_disk = True
+                    if should_seed_disk:
                         df_hist = _normalize_ohlcv_df(pd.DataFrame(history))
                         if df_hist is not None and len(df_hist) >= 5:
                             save_symbol_ohlcv_cache(
@@ -1343,6 +1286,7 @@ def _seed_cache_from_edge_ml_snapshot() -> None:
                                 "volume": _parse_float(item.get("volume")),
                                 "updated_ts": 0.0,
                                 "is_locked_cycle": True,
+                                "synthetic_ohlc": True,
                             }
         except Exception as exc:
             logger.debug("Failed seeding startup picks from %s: %s", snap_name, exc)
@@ -1509,8 +1453,9 @@ def _board_df_to_lookup_map(board_df: pd.DataFrame | None) -> dict[str, dict[str
     df = board_df.copy()
     df.columns = [str(c).lower().strip() for c in df.columns]
     sym_col = "symbol" if "symbol" in df.columns else (df.columns[1] if len(df.columns) > 1 else df.columns[0])
-    today_iso = get_bst_now().date().isoformat()
-    is_live_session = bool(get_bd_market_session().get("is_live"))
+    session = get_bd_market_session()
+    is_live_session = bool(session.get("is_live"))
+    today_iso = get_bst_now().date().isoformat() if is_live_session else get_locked_trading_date().isoformat()
     sync_ts = time.time()
     out: dict[str, dict[str, Any]] = {}
     for _, row in df.iterrows():
@@ -1555,59 +1500,7 @@ def _merge_quote_into_df(
     hist_df: pd.DataFrame | None,
     quote: dict[str, Any] | None,
 ) -> pd.DataFrame | None:
-    if not quote:
-        return hist_df
-    close_p = _parse_float(quote.get("close") or quote.get("ltp"))
-    if close_p <= 0:
-        return hist_df
-
-    ycp = _parse_float(quote.get("ycp")) or close_p
-    open_p = _parse_float(quote.get("open")) or ycp or close_p
-    raw_high = _parse_float(quote.get("high"))
-    raw_low = _parse_float(quote.get("low"))
-    high_p = max(raw_high, open_p, close_p)
-    low_p = min(raw_low, open_p, close_p) if raw_low > 0 else min(open_p, close_p)
-    vol = max(0.0, _parse_float(quote.get("volume")))
-    quote_date = str(quote.get("date") or get_bst_now().date().isoformat())[:10]
-
-    if hist_df is None or len(hist_df) == 0:
-        return _normalize_ohlcv_df(build_manual_ohlcv_frame(open_p, high_p, low_p, close_p, ycp, vol))
-
-    work = hist_df.copy()
-    last_date = str(work.iloc[-1]["date"])[:10]
-    last_close = float(work.iloc[-1]["close"])
-
-    if quote_date > last_date:
-        # Append a new bar when quote reflects a fresh trading session or price/volume change
-        if abs(close_p - last_close) > 1e-6 or vol > 0:
-            new_row = pd.DataFrame(
-                [{"date": quote_date, "open": open_p, "high": high_p, "low": low_p, "close": close_p, "volume": vol}]
-            )
-            work = pd.concat([work, new_row], ignore_index=True)
-        else:
-            work.iloc[-1, work.columns.get_loc("close")] = close_p
-    elif quote_date == last_date:
-        work.iloc[-1, work.columns.get_loc("open")] = open_p
-        work.iloc[-1, work.columns.get_loc("high")] = (
-            high_p if raw_high > 0 else max(high_p, float(work.iloc[-1]["high"]))
-        )
-        work.iloc[-1, work.columns.get_loc("low")] = (
-            low_p if raw_low > 0 else min(low_p, float(work.iloc[-1]["low"]))
-        )
-        work.iloc[-1, work.columns.get_loc("close")] = close_p
-        if vol > 0:
-            work.iloc[-1, work.columns.get_loc("volume")] = vol
-    else:
-        # Always override the latest candle with the freshly synced board price even if quote_date <= last_date
-        cur_high = float(work.iloc[-1]["high"])
-        cur_low = float(work.iloc[-1]["low"])
-        work.iloc[-1, work.columns.get_loc("close")] = close_p
-        work.iloc[-1, work.columns.get_loc("high")] = max(cur_high, close_p)
-        work.iloc[-1, work.columns.get_loc("low")] = min(cur_low, close_p) if cur_low > 0 else close_p
-        if vol > 0:
-            work.iloc[-1, work.columns.get_loc("volume")] = vol
-
-    return _normalize_ohlcv_df(work)
+    return merge_quote_into_ohlcv_df(hist_df, quote)
 
 
 def _fetch_bdshare_history_sync(symbol: str) -> pd.DataFrame | None:
@@ -2276,10 +2169,15 @@ async def scrape_new_dse_company_data(
         final_high = max(high_p, final_open, final_close)
         final_low = min(low_p, final_open, final_close) if low_p > 0 else min(final_open, final_close)
 
+        session = get_bd_market_session()
+        locked_date_iso = get_locked_trading_date().isoformat()
         date_m = re.search(r'"asOfDate"\s*:\s*"(\d{4}-\d{2}-\d{2})"', unesc) or re.search(
             r'"marketLastUpdate"\s*:\s*"(\d{4}-\d{2}-\d{2})', unesc
         )
-        quote_date = date_m.group(1) if date_m else get_bst_now().date().isoformat()
+        default_date = get_bst_now().date().isoformat() if session["is_live"] else locked_date_iso
+        quote_date = date_m.group(1) if date_m else default_date
+        if not session["is_live"] and quote_date > locked_date_iso:
+            quote_date = locked_date_iso
 
         logger.info(
             "DSE SSR company page succeeded for %s (close=%.2f, vol=%.0f, hist_bars=%d)",
@@ -2465,7 +2363,10 @@ async def _fetch_dynamic_ohlcv_with_status(
             max_age_sec = 259_200
         else:
             max_age_sec = 86_400
-        if len(cached_df) >= 60 and cached_ts > 0 and (time.time() - cached_ts) <= max_age_sec:
+        locked_iso = get_locked_trading_date().isoformat()
+        cached_last_date = str(cached_df.iloc[-1]["date"])[:10] if len(cached_df) > 0 else ""
+        cache_date_valid = session["is_live"] or (cached_last_date <= locked_iso)
+        if cache_date_valid and len(cached_df) >= 60 and cached_ts > 0 and (time.time() - cached_ts) <= max_age_sec:
             merged_fast = _merge_quote_into_df(cached_df, live_quote)
             if merged_fast is not None and len(merged_fast) > 0:
                 _record_intraday_tick(exchange, symbol, live_quote)
@@ -2583,8 +2484,9 @@ async def _fetch_dynamic_ohlcv_with_status(
 
     # Update warm lookup ONLY with fresh Tier A quote (never overwrite with stale fallback)
     if not is_stale and live_quote is not None and float(live_quote.get("updated_ts") or 0.0) <= 0.0:
+        fallback_date = get_bst_now().date().isoformat() if session["is_live"] else get_locked_trading_date().isoformat()
         fresh_entry = {
-            "date": str(live_quote.get("date") or get_bst_now().date().isoformat())[:10],
+            "date": str(live_quote.get("date") or fallback_date)[:10],
             "ltp": _parse_float(live_quote.get("close") or live_quote.get("ltp")),
             "open": _parse_float(live_quote.get("open")),
             "high": _parse_float(live_quote.get("high")),
@@ -2734,11 +2636,11 @@ def _load_best_edge_snapshot_picks(
     session: dict[str, Any],
 ) -> dict[str, Any] | None:
     """
-    Loads the fullest validated edge snapshot (public/assets/market_snapshot.json or daily_picks.json)
-    matching target_trading_date so a partial Render scan never hides genuinely qualifying stocks.
+    Loads the fullest, newest validated edge snapshot (public/assets/market_snapshot.json or daily_picks.json)
+    with trading_date >= target_trading_date so a partial Render scan never hides genuinely qualifying stocks.
     """
     best_payload: dict[str, Any] | None = None
-    best_count = 0
+    best_key: tuple[str, int] = ("", 0)
     for snap_name in ("market_snapshot.json", "daily_picks.json"):
         public_snapshot = BASE_DIR.parent / "public" / "assets" / snap_name
         if not public_snapshot.exists():
@@ -2748,11 +2650,12 @@ def _load_best_edge_snapshot_picks(
             if not isinstance(snap, dict) or not snap.get("picks"):
                 continue
             snap_date = str(snap.get("trading_date") or snap.get("cycle_date") or "").strip()[:10]
-            if not snap_date or snap_date != target_trading_date:
+            if not snap_date or snap_date < target_trading_date:
                 continue
-            validated = select_genuine_top_picks(snap["picks"], limit=TOP_PICKS_LIMIT)
-            if len(validated) > best_count:
-                best_count = len(validated)
+            validated = select_genuine_top_picks(snap["picks"], limit=None)
+            cand_key = (snap_date, len(validated))
+            if validated and cand_key > best_key:
+                best_key = cand_key
                 best_payload = {
                     "schema_version": 3,
                     "generated_at_bst": str(snap.get("generated_at_bst") or session["bd_time"]),
@@ -2777,8 +2680,16 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
 
     def _prefer_fuller_snapshot(candidate_payload: dict[str, Any]) -> dict[str, Any]:
         cand_date = str(candidate_payload.get("trading_date") or locked_date)[:10]
-        edge_snap = _load_best_edge_snapshot_picks(cand_date, cycle_key, session)
-        if edge_snap and len(edge_snap.get("picks") or []) > len(candidate_payload.get("picks") or []):
+        target_date = max(cand_date, locked_date) if cand_date else locked_date
+        edge_snap = _load_best_edge_snapshot_picks(target_date, cycle_key, session)
+        if not edge_snap:
+            edge_snap = _load_best_edge_snapshot_picks(cand_date, cycle_key, session)
+        if not edge_snap:
+            return candidate_payload
+        edge_date = str(edge_snap.get("trading_date") or "")[:10]
+        edge_count = len(edge_snap.get("picks") or [])
+        cand_count = len(candidate_payload.get("picks") or [])
+        if edge_date > cand_date or (edge_date == cand_date and edge_count >= cand_count):
             return edge_snap
         return candidate_payload
 
@@ -2827,12 +2738,15 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
         )
         verified = [r for r in results if isinstance(r, dict)]
 
-        picks = select_genuine_top_picks(verified, limit=TOP_PICKS_LIMIT)
+        picks = select_genuine_top_picks(verified, limit=None)
 
-        # If same-day edge snapshot (full-market scan) has more genuine qualifying stocks, adopt it
+        # If same-day or newer edge snapshot (full-market scan) has more (or equal when closed) genuine qualifying stocks, adopt it
         edge_snap = _load_best_edge_snapshot_picks(locked_date, cycle_key, session)
         generated_at_bst = get_bst_now().strftime("%d %b %Y, %I:%M %p")
-        if edge_snap and len(edge_snap["picks"]) > len(picks):
+        if edge_snap and (
+            (not session["is_live"] and len(edge_snap["picks"]) >= len(picks))
+            or len(edge_snap["picks"]) > len(picks)
+        ):
             picks = edge_snap["picks"]
             generated_at_bst = edge_snap["generated_at_bst"]
 
@@ -2869,7 +2783,7 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
                 saved = json.loads(DAILY_CACHE_FILE.read_text(encoding="utf-8"))
                 saved_data = saved.get("data") if isinstance(saved, dict) else None
                 if isinstance(saved_data, dict) and saved_data.get("picks"):
-                    validated = select_genuine_top_picks(saved_data["picks"], limit=TOP_PICKS_LIMIT)
+                    validated = select_genuine_top_picks(saved_data["picks"], limit=None)
                     if validated:
                         fallback_out = dict(saved_data)
                         fallback_out["picks"] = validated
@@ -2885,7 +2799,7 @@ async def compute_daily_top_picks(force_refresh: bool = False) -> dict[str, Any]
             try:
                 snap = json.loads(public_snapshot.read_text(encoding="utf-8"))
                 if isinstance(snap, dict) and snap.get("picks"):
-                    validated = select_genuine_top_picks(snap["picks"], limit=TOP_PICKS_LIMIT)
+                    validated = select_genuine_top_picks(snap["picks"], limit=None)
                     if validated:
                         return {
                             "schema_version": 3,
