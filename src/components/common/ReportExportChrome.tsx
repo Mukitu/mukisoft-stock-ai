@@ -119,7 +119,7 @@ export function ReportExportFooter({ refId, timestamp }: ReportExportFooterProps
         <div className="pt-1.5 border-t border-slate-100 text-[10px] leading-relaxed text-slate-600 max-w-3xl space-y-1">
           <div>
             <strong className="text-slate-800">Disclaimer (Research Only — Not Financial Advice):</strong>{' '}
-            Automated mathematical &amp; technical indicator summary from public DSE/CSE data for educational and self-directed research purposes only. MukiSoft Technology is a software analytics provider (not a BSEC-licensed investment advisor, merchant banker, or broker) and does not guarantee returns.
+            Automated mathematical &amp; technical indicator summary from public DSE/CSE data for educational and self-directed research purposes only. MukiSoft Technology is an independent software analytics provider (not affiliated with DSE/CSE and not a BSEC-licensed investment advisor, merchant banker, or broker), does not provide insider/PSI information, and does not guarantee returns.
           </div>
           <div>
             <strong className="text-slate-800">সতর্কীকরণ:</strong>{' '}

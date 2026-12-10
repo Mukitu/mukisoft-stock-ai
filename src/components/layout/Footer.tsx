@@ -32,7 +32,7 @@ export function Footer() {
               যোগাযোগ
             </Link>
             <Link to="/risk-disclosure" className="text-blue-700 hover:underline font-semibold">
-              শর্তাবলি ও ঝুঁকি নীতিমালা
+              শর্তাবলি, প্রাইভেসি ও ঝুঁকি নীতিমালা
             </Link>
             <a
               href={WHATSAPP_COMMUNITY_URL}

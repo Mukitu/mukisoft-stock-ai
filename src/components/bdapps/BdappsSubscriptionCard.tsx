@@ -464,7 +464,7 @@ export function BdappsSubscriptionCard({
           className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-400 text-blue-700 focus:ring-blue-600 cursor-pointer"
         />
         <span className="min-w-0 break-words">
-          <strong className="text-slate-900">I Agree:</strong> আমি নিশ্চিত করছি যে MukiSoft Stock AI কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা (Investment Advisor) নয়; এটি শুধুমাত্র গাণিতিক মার্কেট রিসার্চ ও টেকনিক্যাল অ্যানালাইসিস সফটওয়্যার। আমি সফটওয়্যার টুল ব্যবহারের জন্য সাবস্ক্রিপশন নিচ্ছি এবং আমার বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণভাবে আমার নিজস্ব। এই সাবস্ক্রিপশন ফি শুধুমাত্র সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee)—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়।{' '}
+          <strong className="text-slate-900">I Agree:</strong> আমি নিশ্চিত করছি যে MukiSoft Stock AI কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা (Investment Advisor) নয়; এটি শুধুমাত্র গাণিতিক মার্কেট রিসার্চ ও টেকনিক্যাল অ্যানালাইসিস সফটওয়্যার। আমি সফটওয়্যার টুল ব্যবহারের জন্য সাবস্ক্রিপশন নিচ্ছি (যেকোনো সময় ড্যাশবোর্ড থেকে বাতিলযোগ্য) এবং আমার বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণভাবে আমার নিজস্ব। এই সাবস্ক্রিপশন ফি শুধুমাত্র সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee)—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়।{' '}
           <a
             href="/risk-disclosure"
             target="_blank"
@@ -472,7 +472,7 @@ export function BdappsSubscriptionCard({
             onClick={(e) => e.stopPropagation()}
             className="font-bold text-blue-700 hover:text-blue-800 underline underline-offset-2"
           >
-            শর্তাবলি ও ঝুঁকি নীতিমালা
+            শর্তাবলি, প্রাইভেসি, রিফান্ড ও ঝুঁকি নীতিমালা
           </a>
         </span>
       </label>
