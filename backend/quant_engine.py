@@ -94,9 +94,9 @@ _booster = xgb.Booster()
 _booster.load_model(str(MODEL_PATH))
 
 SIGNAL_MAP = {
-    0: "High Risk / Sell",
-    1: "Hold / Wait",
-    2: "Strong Buy",
+    0: "Bearish Momentum",
+    1: "Neutral Momentum",
+    2: "Strong Bullish Momentum",
 }
 
 MIN_STRONG_BUY_VOTES = 14
@@ -306,7 +306,7 @@ def evaluate_20_indicator_consensus(
     cast("CCI-20", -20.0 <= cci <= 160.0, "CCI ইন্ডিকেটর বুলিশ", "CCI ইন্ডিকেটর নেগেটিভ")
     cast("Support-1", price >= s1 * 1.01, "সাপোর্ট-১ এর উপরে সুরক্ষিত", "সাপোর্ট ভাঙার ঝুঁকি")
     cast("Resistance Room", price <= r1 * 0.992, "রেজিস্ট্যান্স ব্রেকআউট জায়গা আছে", "রেজিস্ট্যান্সের একদম কাছে")
-    cast("XGBoost Signal", ml_signal_code == 2, "XGBoost ML: Strong Buy", "XGBoost ML: সতর্ক/হোল্ড")
+    cast("XGBoost Signal", ml_signal_code == 2, "XGBoost মডেল: Bullish Score", "XGBoost মডেল: Neutral/Caution")
     cast("ML Risk Filter", ml_signal_code != 0, "ML রিস্ক ফিল্টার পাস", "ML হাই-রিস্ক সতর্কতা")
 
     bull_count = sum(1 for v in votes if v["bullish"])
@@ -315,26 +315,26 @@ def evaluate_20_indicator_consensus(
     if is_sideways:
         action_type = "SIDEWAYS"
         signal_code = 1
-        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Sideways / নিরপেক্ষ"
+        badge_bn = "টেকনিক্যাল বিশ্লেষণ: Sideways Consolidation"
     elif ml_signal_code == 2 and bull_count >= MIN_STRONG_BUY_VOTES:
         action_type = "BUY"
         signal_code = 2
-        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Strong Bullish Setup"
+        badge_bn = "কোয়ান্টিটেটিভ স্কোর: Strong Bullish Momentum"
     elif ml_signal_code == 0 or bear_count >= 12:
         action_type = "SELL"
         signal_code = 0
-        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Bearish / উচ্চ-ঝুঁকি সংকেত"
+        badge_bn = "টেকনিক্যাল বিশ্লেষণ: Bearish Momentum (বেয়ারিশ প্রবণতা)"
     else:
         action_type = "HOLD"
         signal_code = 1
-        badge_bn = "AI টেকনিক্যাল সিগন্যাল: Neutral / Hold জোন"
+        badge_bn = "টেকনিক্যাল বিশ্লেষণ: Neutral / Mixed Momentum"
 
     return {
         "action_type": action_type,
         "signal_code": signal_code,
         "signal": badge_bn,
         "ml_signal_code": ml_signal_code,
-        "ml_signal": SIGNAL_MAP.get(ml_signal_code, "Hold / Wait"),
+        "ml_signal": SIGNAL_MAP.get(ml_signal_code, "Neutral Momentum"),
         "confidence": round(ml_confidence, 2),
         "bull_votes": bull_count,
         "bear_votes": bear_count,

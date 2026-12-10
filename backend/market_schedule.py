@@ -163,8 +163,8 @@ def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
                 f"লাইভ মার্কেট সেশন চলছে ({OPEN_LABEL_BN} – {REGULAR_CLOSE_LABEL_BN} BST"
                 f" · পোস্ট-ক্লোজিং {REGULAR_CLOSE_CLOCK_BN} – {POST_CLOSE_CLOCK_BN})"
             ),
-            "headline": "লাইভ টেকনিক্যাল বুলিশ সেটআপ রাডার (Strong Bullish Setup)",
-            "subtext": "রিয়েল-টাইম বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ",
+            "headline": "লাইভ কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল মোমেন্টাম ফিল্টার",
+            "subtext": "পাবলিক DSE/CSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর সূত্রে ফিল্টার করা শিক্ষামূলক ও নিজস্ব রিসার্চ স্ক্রিনার তালিকা",
             "bd_time": bd_time_str,
         }
 
@@ -179,8 +179,8 @@ def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
                 f"পোস্ট-ক্লোজিং সেশন চলছে ({REGULAR_CLOSE_LABEL_BN} – {POST_CLOSE_LABEL_BN} BST"
                 f" · মূল সেশন {OPEN_LABEL_BN} – {REGULAR_CLOSE_LABEL_BN})"
             ),
-            "headline": "লাইভ টেকনিক্যাল বুলিশ সেটআপ রাডার (Strong Bullish Setup)",
-            "subtext": "পোস্ট-ক্লোজিং বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ",
+            "headline": "লাইভ কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল মোমেন্টাম ফিল্টার",
+            "subtext": "পাবলিক পোস্ট-ক্লোজিং ডেটা, ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর সূত্রে ফিল্টার করা শিক্ষামূলক টেকনিক্যাল স্ক্রিনার তালিকা",
             "bd_time": bd_time_str,
         }
 
@@ -196,8 +196,8 @@ def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
                 f"সাপ্তাহিক মার্কেট বন্ধ • বৃহস্পতিবার {POST_MARKET_READY_LABEL_BN} ক্লোজিং ডেটা লকড"
                 f" (রবিবার {OPEN_LABEL_BN} BST)"
             ),
-            "headline": "সাপ্তাহিক AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ",
-            "subtext": "বৃহস্পতিবারের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত টেকনিক্যাল তালিকা",
+            "headline": "সাপ্তাহিক কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল ফিল্টার ডেটা",
+            "subtext": "বৃহস্পতিবারের পাবলিক ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর গাণিতিক বিশ্লেষণে ফিল্টার করা শিক্ষামূলক ও রিসার্চ টেকনিক্যাল তালিকা",
             "bd_time": bd_time_str,
         }
 
@@ -212,8 +212,8 @@ def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
                 f"প্রি-মার্কেট প্রস্তুতি · আজ সকাল {OPEN_CLOCK_BN}টায় লেনদেন শুরু"
                 f" ({OPEN_LABEL_BN} – {REGULAR_CLOSE_LABEL_BN} BST)"
             ),
-            "headline": "আগামী কার্যদিবসের Strong Bullish Setup পর্যবেক্ষণ তালিকা",
-            "subtext": f"পূর্ববর্তী {POST_MARKET_READY_LABEL_BN} ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত টেকনিক্যাল তালিকা",
+            "headline": "প্রি-মার্কেট কোয়ান্টিটেটিভ স্ক্রিনার: ক্লোজিং টেকনিক্যাল ফিল্টার",
+            "subtext": f"সর্বশেষ {POST_MARKET_READY_LABEL_BN} BST পাবলিক ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক টেকনিক্যাল রিসার্চ তালিকা",
             "bd_time": bd_time_str,
         }
 
@@ -228,10 +228,10 @@ def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
                 f"মার্কেট বন্ধ ({POST_CLOSE_LABEL_BN}) · চূড়ান্ত ক্লোজিং ডেটা"
                 f" {POST_MARKET_READY_LABEL_BN} BST-এ লক হবে"
             ),
-            "headline": "আগামী কার্যদিবসের Strong Bullish Setup পর্যবেক্ষণ তালিকা",
+            "headline": "ডেইলি কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল ফিল্টার ডেটা",
             "subtext": (
                 f"পোস্ট-ক্লোজিং ({REGULAR_CLOSE_LABEL_BN} – {POST_CLOSE_LABEL_BN}) পরবর্তী"
-                " সর্বশেষ ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত টেকনিক্যাল তালিকা"
+                " সর্বশেষ পাবলিক ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক টেকনিক্যাল রিসার্চ তালিকা"
             ),
             "bd_time": bd_time_str,
         }
@@ -246,7 +246,7 @@ def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
             f"মার্কেট বন্ধ - সর্বশেষ {POST_MARKET_READY_LABEL_BN} ক্লোজিং ডেটা লকড"
             f" • পরবর্তী সেশন সকাল {OPEN_CLOCK_BN}টা BST"
         ),
-        "headline": "আগামী কার্যদিবসের Strong Bullish Setup পর্যবেক্ষণ তালিকা",
-        "subtext": "সর্বশেষ ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণে বাছাইকৃত টেকনিক্যাল তালিকা",
+        "headline": "ডেইলি কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল ফিল্টার ডেটা",
+        "subtext": "আজকের পাবলিক ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক টেকনিক্যাল রিসার্চ তালিকা",
         "bd_time": bd_time_str,
     }

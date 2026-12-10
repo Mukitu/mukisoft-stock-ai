@@ -288,6 +288,11 @@ export function BdappsSubscriptionCard({
 
   const handleResendOtp = async () => {
     if (cooldown > 0 || isResending || !activeMobile) return;
+    if (!consentAccepted) {
+      setConsentWarning(CONSENT_REQUIRED_WARNING_BN);
+      return;
+    }
+    setConsentWarning(null);
     setErrorMsg(null);
     setStatusMsg(null);
     setIsResending(true);

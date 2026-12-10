@@ -203,6 +203,31 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
             ? 'টেকনিক্যাল বিশ্লেষণ: Sideways Consolidation'
             : 'টেকনিক্যাল বিশ্লেষণ: Neutral / Mixed Momentum';
 
+    const normalizedVotes: IndicatorVote[] = raw.votes.map((v) => {
+      if (
+        v.name === 'XGBoost Signal' &&
+        (v.label_bn.includes('Strong Buy') || v.label_bn.includes('সতর্ক/হোল্ড'))
+      ) {
+        return {
+          ...v,
+          label_bn: v.bullish
+            ? 'XGBoost মডেল: Bullish Score'
+            : 'XGBoost মডেল: Neutral/Caution',
+        };
+      }
+      return v;
+    });
+
+    const normalizedMlSignal =
+      raw.ml_signal &&
+      !/\b(strong\s+buy|high\s+risk\s*\/\s*sell|hold\s*\/\s*wait)\b/i.test(raw.ml_signal)
+        ? raw.ml_signal
+        : (raw.ml_signal_code ?? raw.signal_code ?? 1) === 2
+          ? 'Strong Bullish Momentum'
+          : (raw.ml_signal_code ?? raw.signal_code ?? 1) === 0
+            ? 'Bearish Momentum'
+            : 'Neutral Momentum';
+
     return {
       symbol,
       exchange,
@@ -211,7 +236,7 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
       signal: signalLabel,
       signal_code: signalCode,
       action_type: actionType,
-      ml_signal: raw.ml_signal || (signalCode === 2 ? 'Strong Bullish Momentum' : signalCode === 0 ? 'Bearish Momentum' : 'Neutral Momentum'),
+      ml_signal: normalizedMlSignal,
       ml_signal_code: (raw.ml_signal_code ?? raw.signal_code ?? 1) as 0 | 1 | 2,
       confidence: Number((raw.confidence ?? 0).toFixed(2)),
       rsi: Number((raw.rsi ?? raw.indicators.rsi14).toFixed(2)),
@@ -221,7 +246,7 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
       bull_votes: bullVotes,
       bear_votes: raw.bear_votes ?? 20 - bullVotes,
       total_votes: raw.total_votes ?? 20,
-      votes: raw.votes,
+      votes: normalizedVotes,
       is_sideways: Boolean(raw.is_sideways),
       indicators: raw.indicators,
       ai_analysis_bn: raw.ai_analysis_bn || '',

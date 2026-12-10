@@ -15,6 +15,7 @@ import { BanglaReportCard } from '../components/common/BanglaReportCard';
 import { FreeQuotaBanner } from '../components/common/FreeQuotaBanner';
 import { ReportExportFooter, ReportExportHeader } from '../components/common/ReportExportChrome';
 import { ReportExportMenu } from '../components/common/ReportExportMenu';
+import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
 import { WhatsAppReportBanner } from '../components/common/WhatsAppCommunity';
 import { FreeQuotaPaywallModal } from '../components/bdapps/FreeQuotaPaywallModal';
 import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
@@ -957,6 +958,9 @@ export function AnalyzerPage() {
           </form>
         </section>
       )}
+
+      {/* Visible Research & Self-Risk Disclaimer when report card is not yet rendered */}
+      {!currentAnalysis && <SelfRiskDisclaimerBanner />}
 
       {/* Results Dashboard */}
       {isQuotaBlocked ? (

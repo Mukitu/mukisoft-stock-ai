@@ -959,7 +959,7 @@ async def _enforce_analysis_quota(
             status_code=429,
             content={
                 **quota_state,
-                "detail": "আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে! আনলিমিটেড অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।",
+                "detail": "আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে! আনলিমিটেড সফটওয়্যার অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রিপশন নিন।",
             },
         )
     return quota_state, None
@@ -1027,9 +1027,10 @@ def build_deterministic_bangla_advice(result: dict[str, Any]) -> str:
     )
     return (
         f"বর্তমানে {symbol} ({exchange}) শেয়ারটির সর্বশেষ বাজার দর ৳{price:.2f} ({change_pct:+.2f}%) এবং ২০টি টেকনিক্যাল সূচকের মধ্যে "
-        f"{bull_votes}টি ইতিবাচক ও {bear_votes}টি সতর্কতামূলক সংকেত দিচ্ছে (XGBoost কনফিডেন্স {confidence:.1f}%)। "
+        f"{bull_votes}টি ইতিবাচক ও {bear_votes}টি সতর্কতামূলক অবস্থানে রয়েছে (XGBoost মডেল স্কোর {confidence:.1f}%)। "
         f"RSI(14) মান {rsi:.1f}, ভলিউম রেশিও {vol_ratio:.2f}x; {trend_note} এবং {momentum_note}। "
-        f"গাণিতিক রেফারেন্স রেজিস্ট্যান্স ৳{target:.2f} এবং সাপোর্ট / ঝুঁকি রেফারেন্স ৳{stop_loss:.2f}।"
+        f"মডেল রেফারেন্স রেজিস্ট্যান্স (R1) ৳{target:.2f} এবং টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1) ৳{stop_loss:.2f} "
+        f"(কেবল শিক্ষামূলক ও রিসার্চ রেফারেন্স; বিনিয়োগ পরামর্শ নয়)।"
     )
 
 
@@ -1055,13 +1056,14 @@ async def generate_humanized_advice(result: dict[str, Any], extra_info: str = ""
         return fallback
 
     prompt = (
-        "You are a Bangladesh Stock Exchange real-time quantitative market signal and technical analysis engine. "
-        "Write a concise 4-sentence plain Bangla (বাংলা লিপি) objective quantitative & technical summary with NO HTML, markdown, bullet points, or legally binding investment advice. "
-        "Explicitly cite the latest price, 20-indicator consensus votes, XGBoost confidence, RSI(14), SMA/EMA trend, and present target and stop-loss strictly as algorithmic technical reference levels while leaving final trading decisions to the user.\n"
+        "You are an educational quantitative market research & technical indicator software engine for public Bangladesh Stock Exchange (DSE/CSE) data (NOT a BSEC-licensed investment advisor). "
+        "Write a concise 4-sentence plain Bangla (বাংলা লিপি) objective quantitative & technical summary with NO HTML, markdown, bullet points, or investment advice. "
+        "STRICT RULES: NEVER use buy/sell directives or guarantees (never write কিনুন, বিক্রি করুন, সুপারিশ, বিনিয়োগ পরামর্শ দিন, নিশ্চিত লাভ, গ্যারান্টি, টার্গেট প্রাইস, or স্টপ লস). "
+        "Cite the latest price, 20-indicator consensus count, XGBoost model score, RSI(14), SMA/EMA trend, and refer to R1/S1 strictly as 'মডেল রেফারেন্স রেজিস্ট্যান্স (R1)' and 'টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1)' for educational research observation only.\n"
         f"Stock: {symbol} ({exchange}), Latest Price: {price:.2f} BDT ({change_pct:+.2f}%), "
         f"RSI(14): {rsi:.1f}, SMA(20): {sma20:.2f}, EMA(20): {ema20:.2f}, MACD Hist: {macd_hist:.4f}, Vol Ratio: {vol_ratio:.2f}x, "
-        f"Technical Signal: {signal} ({bull_votes}/20 bullish indicators, ML confidence {confidence:.1f}%), "
-        f"Reference Resistance (R1): {target:.2f} BDT, Reference Support (S1): {stop_loss:.2f} BDT. Data Source: {extra_info}"
+        f"Technical Score: {signal} ({bull_votes}/20 positive indicators, Model Score {confidence:.1f}%), "
+        f"Model Reference Resistance (R1): {target:.2f} BDT, Technical Support / Risk Boundary (S1): {stop_loss:.2f} BDT. Data Source: {extra_info}"
     )
     try:
         return await call_groq_chat([{"role": "user", "content": prompt}], max_tokens=300, temperature=0.4)
@@ -3343,7 +3345,7 @@ async def free_quota_check(
                 status_code=429,
                 content={
                     **state,
-                    "detail": "আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে! আনলিমিটেড অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।",
+                    "detail": "আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে! আনলিমিটেড সফটওয়্যার অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রিপশন নিন।",
                 },
             )
         return state
