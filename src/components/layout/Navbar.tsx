@@ -76,7 +76,7 @@ export function Navbar() {
               to="/analyzer"
               className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
             >
-              স্টক বিশ্লেষণ করুন
+              টেকনিক্যাল বিশ্লেষণ দেখুন
             </Link>
           )}
         </div>
@@ -122,7 +122,7 @@ export function Navbar() {
               }`
             }
           >
-            বিনিয়োগ ঝুঁকি ও নীতিমালা
+            বিনিয়োগ ঝুঁকি ও শর্তাবলি
           </NavLink>
 
           <div className="pt-3 mt-2 border-t border-slate-200">
@@ -140,7 +140,7 @@ export function Navbar() {
                 onClick={() => setMobileOpen(false)}
                 className="block w-full text-center px-4 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold"
               >
-                স্টক বিশ্লেষণ করুন
+                টেকনিক্যাল বিশ্লেষণ দেখুন
               </Link>
             )}
           </div>

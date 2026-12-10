@@ -61,7 +61,7 @@ export function ContactPage() {
 
         <p className="text-xs text-slate-600 leading-relaxed border-t border-slate-100 pt-4">
           <strong className="text-slate-900">MukiSoft Technology</strong>-এর প্রতিষ্ঠাতা ও পরিচালক। সফটওয়্যার
-          ইঞ্জিনিয়ারিং এবং আর্টিফিশিয়াল ইন্টেলিজেন্স গবেষণার মাধ্যমে বাংলাদেশের পুঁজিবাজার বিশ্লেষণের জন্য এই প্ল্যাটফর্ম নির্মাণ করেছেন।
+          ইঞ্জিনিয়ারিং এবং কোয়ান্টিটেটিভ ডেটা অ্যানালিটিক্স গবেষণার মাধ্যমে DSE/CSE পাবলিক ডেটা বিশ্লেষণের জন্য এই শিক্ষামূলক SaaS প্ল্যাটফর্ম নির্মাণ করেছেন।
         </p>
 
         <div className="space-y-2.5 text-xs text-slate-700 border-t border-slate-100 pt-4">
@@ -104,7 +104,7 @@ export function ContactPage() {
       <div className="md:col-span-7 bg-white border border-slate-200 p-8 rounded-2xl">
         <h1 className="text-2xl font-bold text-slate-900 mb-2">সরাসরি বার্তা পাঠান</h1>
         <p className="text-slate-500 text-sm mb-6">
-          যেকোনো প্রশ্ন, কর্পোরেট সাবস্ক্রিপশন বা টেকনিক্যাল সহযোগিতার জন্য নিচের ফর্মটি পূরণ করুন।
+          সফটওয়্যার সাবস্ক্রিপশন, অ্যাকাউন্ট বা টেকনিক্যাল সহযোগিতার জন্য নিচের ফর্মটি পূরণ করুন (দ্রষ্টব্য: আমরা কোনো ব্যক্তিগত বিনিয়োগ পরামর্শ বা শেয়ার কেনাবেচার টিপস প্রদান করি না)।
         </p>
 
         {status && (

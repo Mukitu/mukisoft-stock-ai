@@ -11,6 +11,7 @@ import {
   type TerminalIndicatorToggles,
 } from '../components/charts/TradingViewTerminal';
 import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
+import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
 import { buildStructuredBanglaReport, toBanglaDigits } from '../utils/quantConsensus';
 import { buildTimeframeOhlcv } from '../utils/chartTimeframes';
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
@@ -232,7 +233,7 @@ export function MarketTerminalPage() {
             onClick={() => void handleOpenFullAnalyzer()}
             className="shrink-0 text-center bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold py-3 px-5 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
           >
-            {isCheckingReportQuota ? 'যাচাই হচ্ছে...' : 'পূর্ণ AI রিপোর্ট'}
+            {isCheckingReportQuota ? 'যাচাই হচ্ছে...' : 'কোয়ান্টিটেটিভ রিপোর্ট →'}
           </button>
         </form>
 
@@ -323,7 +324,7 @@ export function MarketTerminalPage() {
             aria-hidden={isAiLocked}
             className={isAiLocked ? 'blur-sm select-none pointer-events-none' : ''}
           >
-            <div className="text-[11px] text-slate-500">কনসেনসাস সিগন্যাল</div>
+            <div className="text-[11px] text-slate-500">টেকনিক্যাল কনসেনসাস</div>
             <div
               className={`text-sm font-bold mt-1 truncate ${
                 analysis?.action_type === 'BUY'
@@ -337,7 +338,7 @@ export function MarketTerminalPage() {
             </div>
             {analysis && (
               <div className="text-[11px] font-semibold text-slate-600 mt-1 font-mono-num">
-                {toBanglaDigits(analysis.bull_votes)}/{toBanglaDigits(analysis.total_votes)} বুলিশ সূচক · কনফিডেন্স {analysis.confidence.toFixed(1)}%
+                {toBanglaDigits(analysis.bull_votes)}/{toBanglaDigits(analysis.total_votes)} পজিটিভ সূচক · মডেল স্কোর {analysis.confidence.toFixed(1)}%
               </div>
             )}
           </div>
@@ -348,7 +349,7 @@ export function MarketTerminalPage() {
                 setPendingReportRedirect(false);
                 setPaywallOpen(true);
               }}
-              aria-label="কনসেনসাস সিগন্যাল আনলক করতে সাবস্ক্রাইব করুন"
+              aria-label="টেকনিক্যাল কনসেনসাস আনলক করতে সাবস্ক্রাইব করুন"
               className="absolute inset-0 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-2 cursor-pointer hover:bg-white/40 transition-colors"
             >
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-[11px] font-bold shadow-xs">
@@ -363,7 +364,7 @@ export function MarketTerminalPage() {
             aria-hidden={isAiLocked}
             className={isAiLocked ? 'blur-sm select-none pointer-events-none' : ''}
           >
-            <div className="text-[11px] text-slate-500">টার্গেট প্রাইস (R1)</div>
+            <div className="text-[11px] text-slate-500">মডেল রেফারেন্স রেজিস্ট্যান্স (R1)</div>
             <div className="text-base font-bold text-emerald-700 font-mono-num mt-0.5">
               {analysis ? `৳ ${analysis.target_price.toFixed(2)}` : '—'}
             </div>
@@ -375,7 +376,7 @@ export function MarketTerminalPage() {
                 setPendingReportRedirect(false);
                 setPaywallOpen(true);
               }}
-              aria-label="টার্গেট প্রাইস আনলক করতে সাবস্ক্রাইব করুন"
+              aria-label="রেজিস্ট্যান্স (R1) আনলক করতে সাবস্ক্রাইব করুন"
               className="absolute inset-0 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-2 cursor-pointer hover:bg-white/40 transition-colors"
             >
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-[11px] font-bold shadow-xs">
@@ -390,7 +391,7 @@ export function MarketTerminalPage() {
             aria-hidden={isAiLocked}
             className={isAiLocked ? 'blur-sm select-none pointer-events-none' : ''}
           >
-            <div className="text-[11px] text-slate-500">নিরাপদ স্টপ-লস (S1)</div>
+            <div className="text-[11px] text-slate-500">টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1)</div>
             <div className="text-base font-bold text-rose-700 font-mono-num mt-0.5">
               {analysis ? `৳ ${analysis.stop_loss.toFixed(2)}` : '—'}
             </div>
@@ -402,7 +403,7 @@ export function MarketTerminalPage() {
                 setPendingReportRedirect(false);
                 setPaywallOpen(true);
               }}
-              aria-label="নিরাপদ স্টপ-লস আনলক করতে সাবস্ক্রাইব করুন"
+              aria-label="সাপোর্ট (S1) আনলক করতে সাবস্ক্রাইব করুন"
               className="absolute inset-0 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-2 cursor-pointer hover:bg-white/40 transition-colors"
             >
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-[11px] font-bold shadow-xs">
@@ -510,17 +511,19 @@ export function MarketTerminalPage() {
                 setPendingReportRedirect(false);
                 setPaywallOpen(true);
               }}
-              aria-label="AI সারসংক্ষেপ আনলক করতে সাবস্ক্রাইব করুন"
+              aria-label="রিসার্চ সারসংক্ষেপ আনলক করতে সাবস্ক্রাইব করুন"
               className="absolute inset-0 bg-white/60 backdrop-blur-[2px] flex items-center justify-center p-4 text-center cursor-pointer hover:bg-white/50 transition-colors"
             >
               <span className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-bold shadow-sm">
                 <Lock className="w-4 h-4 text-amber-300 shrink-0" />
-                <span>আজকের ২টি ফ্রি বিশ্লেষণ শেষ • Robi &amp; Cirkle দিয়ে আনলক করুন</span>
+                <span>আজকের ২টি ফ্রি স্ক্যান শেষ • সফটওয়্যার অ্যাক্সেস আনলক করুন</span>
               </span>
             </button>
           )}
         </section>
       )}
+
+      <SelfRiskDisclaimerBanner />
 
       {/* Tamper-Proof 24-Hour Free Quota Paywall Modal */}
       <FreeQuotaPaywallModal

@@ -37,7 +37,7 @@ import {
 type CardStep = 'mobile' | 'otp' | 'verified';
 
 const PATH_A_WELCOME_TOAST = 'স্বাগতম! আপনার সাবস্ক্রিপশন সক্রিয় রয়েছে।';
-const PATH_B_WELCOME_TOAST = 'ভেরিফিকেশন সফল হয়েছে! স্বাগতম, আপনার প্রিমিয়াম ড্যাশবোর্ড এখন আনলক।';
+const PATH_B_WELCOME_TOAST = 'ভেরিফিকেশন সফল হয়েছে! স্বাগতম, আপনার অ্যানালিটিক্স ড্যাশবোর্ড এখন আনলক।';
 
 interface BdappsSubscriptionCardProps {
   highlighted?: boolean;
@@ -81,7 +81,7 @@ export function BdappsSubscriptionCard({
   const otpInputRef = useRef<HTMLInputElement | null>(null);
 
   const CONSENT_REQUIRED_WARNING_BN =
-    "এগিয়ে যেতে অনুগ্রহ করে উপরের 'I Agree' ঝুঁকি ও নীতিমালা সম্মতি বক্সে টিক দিন।";
+    "এগিয়ে যেতে অনুগ্রহ করে উপরের 'I Agree' বাধ্যতামূলক সম্মতি বক্সে টিক দিন।";
 
   // Hydrate active subscriber state without hijacking Home navigation;
   // inside Paywall Modal (onSubscribed provided) unlock immediately.
@@ -459,7 +459,7 @@ export function BdappsSubscriptionCard({
           className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-400 text-blue-700 focus:ring-blue-600 cursor-pointer"
         />
         <span className="min-w-0 break-words">
-          <strong className="text-slate-900">I Agree:</strong> আমি সম্মত হচ্ছি যে, MukiSoft Stock AI একটি রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ প্ল্যাটফর্ম, যা ডেটা ও অ্যালগরিদমের মাধ্যমে উচ্চ-নির্ভুলতার সিগন্যাল প্রদান করে। তবে শেয়ার বাজারে চূড়ান্ত ফলাফল লাইভ মার্কেট পরিস্থিতির ওপর নির্ভরশীল—তাই যেকোনো বিনিয়োগ, লাভ বা ক্ষতির সম্পূর্ণ দায়ভার ও ঝুঁকি (Self-Risk) একান্তই আমার নিজের, এবং এ বিষয়ে প্ল্যাটফর্মের কোনো আইনি বাধ্যবাধকতা থাকবে না।{' '}
+          <strong className="text-slate-900">I Agree:</strong> আমি নিশ্চিত করছি যে MukiSoft Stock AI কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা (Investment Advisor) নয়; এটি শুধুমাত্র গাণিতিক মার্কেট রিসার্চ ও টেকনিক্যাল অ্যানালাইসিস সফটওয়্যার। আমি সফটওয়্যার টুল ব্যবহারের জন্য সাবস্ক্রিপশন নিচ্ছি এবং আমার বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণভাবে আমার নিজস্ব। এই সাবস্ক্রিপশন ফি শুধুমাত্র সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee)—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়।{' '}
           <a
             href="/risk-disclosure"
             target="_blank"
@@ -467,7 +467,7 @@ export function BdappsSubscriptionCard({
             onClick={(e) => e.stopPropagation()}
             className="font-bold text-blue-700 hover:text-blue-800 underline underline-offset-2"
           >
-            বিনিয়োগ ঝুঁকি ও নীতিমালা
+            শর্তাবলি ও ঝুঁকি নীতিমালা
           </a>
         </span>
       </label>
@@ -511,7 +511,7 @@ export function BdappsSubscriptionCard({
               </span>
             </h2>
             <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
-              আপনার Robi &amp; Cirkle মোবাইল নম্বর দিন, OTP আসবে সেই নম্বরে। ভেরিফাই ও অ্যাক্টিভেট করলেই আপনার ড্যাশবোর্ড ও সকল প্রিমিয়াম AI টেকনিক্যাল বিশ্লেষণ টুল আনলক হয়ে যাবে।
+              এটি শুধুমাত্র <strong className="text-slate-800">সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee)</strong>—Robi &amp; Cirkle OTP দিয়ে অ্যাক্টিভেট করে আনলিমিটেড কোয়ান্টিটেটিভ স্ক্রিনার স্ক্যান, মাল্টি-ইন্ডিকেটর ড্যাশবোর্ড ও PDF/PNG রিসার্চ রিপোর্ট আনলক করুন। আমরা কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার সেবা বিক্রি করি না।
             </p>
           </div>
 
@@ -586,7 +586,7 @@ export function BdappsSubscriptionCard({
 
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={!consentAccepted || isSubmitting}
               aria-disabled={!consentAccepted || isSubmitting}
               className={`w-full inline-flex items-center justify-center gap-2 bg-blue-700 text-white font-bold text-sm px-5 py-3.5 rounded-xl transition-colors ${
                 !consentAccepted
@@ -673,7 +673,7 @@ export function BdappsSubscriptionCard({
 
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={!consentAccepted || isSubmitting}
               aria-disabled={!consentAccepted || isSubmitting || otpCode.length < 4}
               className={`w-full inline-flex items-center justify-center gap-2 bg-emerald-700 text-white font-bold text-sm px-5 py-3.5 rounded-xl transition-colors ${
                 !consentAccepted || otpCode.length < 4
@@ -718,7 +718,7 @@ export function BdappsSubscriptionCard({
                 </div>
                 <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                   {statusMsg ||
-                    'আপনার Robi & Cirkle সাবস্ক্রিপশন সক্রিয় আছে—সকল AI বিশ্লেষণ, প্রো চার্ট ও Strong Bullish Setup এখন সম্পূর্ণ আনলক।'}
+                    'আপনার Robi & Cirkle সফটওয়্যার সাবস্ক্রিপশন সক্রিয় আছে—আনলিমিটেড কোয়ান্টিটেটিভ স্ক্রিনার স্ক্যান, মাল্টি-ইন্ডিকেটর ড্যাশবোর্ড ও PDF/PNG রিসার্চ রিপোর্ট এখন আনলক।'}
                 </p>
               </div>
             </div>

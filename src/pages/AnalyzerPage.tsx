@@ -82,22 +82,22 @@ function StockReportBody({
         </div>
 
         <div className="bg-white border border-slate-200 p-5 rounded-xl">
-          <div className="text-xs text-slate-500">ইউনিফায়েড কনসেনসাস সিগন্যাল</div>
+          <div className="text-xs text-slate-500">টেকনিক্যাল কনসেনসাস স্কোর</div>
           <div className={`text-base font-bold mt-2 leading-snug ${signalColorClass}`}>
             {analysis.signal}
           </div>
           <div className="text-[11px] font-semibold text-slate-700 mt-1.5 leading-snug">
             {analysis.action_type === 'BUY'
               ? formatStrongBuyConsensusLine(analysis.bull_votes)
-              : `২০টি সূচকের মধ্যে ${toBanglaDigits(analysis.bull_votes)}টি ইতিবাচক সংকেত`}
+              : `২০টি টেকনিক্যাল সূচকের মধ্যে ${toBanglaDigits(analysis.bull_votes)}টি পজিটিভ (বুলিশ) অবস্থানে`}
           </div>
           <div className="text-[11px] text-slate-500 mt-1 font-mono-num">
-            কনফিডেন্স: <strong className="text-slate-900">{analysis.confidence.toFixed(1)}%</strong>
+            মডেল স্কোর: <strong className="text-slate-900">{analysis.confidence.toFixed(1)}%</strong>
           </div>
         </div>
 
         <div className="bg-white border border-slate-200 p-5 rounded-xl">
-          <div className="text-xs text-slate-500">মডেল রেফারেন্স টার্গেট (R1)</div>
+          <div className="text-xs text-slate-500">মডেল রেফারেন্স রেজিস্ট্যান্স (R1)</div>
           <div className="text-3xl font-bold text-emerald-700 font-mono-num mt-2">
             ৳ {analysis.target_price.toFixed(2)}
           </div>
@@ -107,7 +107,7 @@ function StockReportBody({
         </div>
 
         <div className="bg-white border border-slate-200 p-5 rounded-xl">
-          <div className="text-xs text-slate-500">ঝুঁকি রেফারেন্স / স্টপ-লস (S1)</div>
+          <div className="text-xs text-slate-500">টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1)</div>
           <div className="text-3xl font-bold text-rose-700 font-mono-num mt-2">
             ৳ {analysis.stop_loss.toFixed(2)}
           </div>
@@ -681,7 +681,7 @@ export function AnalyzerPage() {
               DSE ও CSE কোয়ান্টিটেটিভ স্টক অ্যানালাইজার
             </h1>
             <p className="text-slate-500 text-sm mt-0.5">
-              ট্রেডিং কোড, কোম্পানির নাম বা সেক্টর লিখে খুঁজুন—১৭-ফিচার XGBoost ও ২০-ইন্ডিকেটর কনসেনসাস একসাথে যাচাই হবে।
+              ট্রেডিং কোড, কোম্পানির নাম বা সেক্টর লিখে খুঁজুন—পাবলিক DSE/CSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর টেকনিক্যাল অ্যানালিটিক্স দেখুন (শিক্ষামূলক রিসার্চ টুল)।
             </p>
           </div>
           <button
@@ -722,7 +722,7 @@ export function AnalyzerPage() {
             disabled={isFetching || isAuthorizingQuota}
             className="bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white font-semibold px-7 py-2.5 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {isFetching || isAuthorizingQuota ? 'বিশ্লেষণ চলছে...' : 'বিশ্লেষণ শুরু করুন'}
+            {isFetching || isAuthorizingQuota ? 'বিশ্লেষণ চলছে...' : 'টেকনিক্যাল বিশ্লেষণ দেখুন'}
           </button>
         </form>
 
@@ -964,16 +964,19 @@ export function AnalyzerPage() {
           <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
             <Lock className="w-6 h-6" />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <h2 className="text-lg font-extrabold text-slate-900">
-              আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে!
+              আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে!
             </h2>
-            <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
-              অপেক্ষা না করে এখনই আনলিমিটেড DSE ও CSE স্টক AI বিশ্লেষণ ও{' '}
+            <p className="text-xs sm:text-sm text-slate-600 max-w-xl mx-auto leading-relaxed">
+              অপেক্ষা না করে এখনই আনলিমিটেড কোয়ান্টিটেটিভ স্ক্রিনার স্ক্যান
               {totalQualifyingSignals > 0
-                ? `আজকের ${toBanglaDigits(totalQualifyingSignals)}টি হাই-অ্যাকুরেসি Strong Bullish Setup`
-                : 'আজকের সকল হাই-অ্যাকুরেসি Strong Bullish Setup'}{' '}
-              পর্যবেক্ষণ আনলক করতে আপনার Robi &amp; Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।
+                ? ` (${toBanglaDigits(totalQualifyingSignals)}টি স্ক্রিনার ম্যাচ সহ)`
+                : ''}
+              , ২০-ইন্ডিকেটর টেকনিক্যাল ড্যাশবোর্ড ও ডাউনলোডযোগ্য PDF/PNG রিসার্চ রিপোর্ট আনলক করতে সফটওয়্যার সাবস্ক্রিপশন নিন।
+            </p>
+            <p className="text-[11px] text-slate-500 max-w-xl mx-auto leading-relaxed">
+              সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee): এটি কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়; আপনার বিনিয়োগ সিদ্ধান্ত ও আর্থিক ঝুঁকি সম্পূর্ণভাবে আপনার নিজস্ব।
             </p>
           </div>
           <button
@@ -981,7 +984,7 @@ export function AnalyzerPage() {
             onClick={() => setPaywallOpen(true)}
             className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold cursor-pointer"
           >
-            <span>Robi &amp; Cirkle দিয়ে আনলক করুন (২.৭৮ টাকা/দিন)</span>
+            <span>সফটওয়্যার অ্যাক্সেস আনলক (২.৭৮ টাকা/দিন)</span>
           </button>
         </div>
       ) : !activeQuery.symbol && !currentAnalysis ? (
@@ -990,7 +993,7 @@ export function AnalyzerPage() {
             লাইভ DSE / CSE কোয়ান্টিটেটিভ বিশ্লেষণ শুরু করুন
           </p>
           <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
-            উপরের সার্চ বারে যেকোনো কোম্পানির কোড, নাম বা সেক্টর লিখে নির্বাচন করুন এবং “বিশ্লেষণ শুরু করুন” বাটনে ক্লিক করুন।
+            উপরের সার্চ বারে যেকোনো কোম্পানির কোড, নাম বা সেক্টর লিখে নির্বাচন করুন এবং “টেকনিক্যাল বিশ্লেষণ দেখুন” বাটনে ক্লিক করুন।
           </p>
         </div>
       ) : (isFetching || isAuthorizingQuota) && !currentAnalysis ? (
@@ -1027,7 +1030,7 @@ export function AnalyzerPage() {
                   : 'border-slate-200 bg-slate-50 text-slate-500'
               }`}
             >
-              ৩. বাংলা AI রিপোর্ট
+              ৩. বাংলা রিসার্চ রিপোর্ট
             </div>
           </div>
         </div>

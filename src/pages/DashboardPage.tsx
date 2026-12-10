@@ -190,7 +190,7 @@ export function DashboardPage() {
         text:
           locationState.welcomeToast ||
           pendingToast ||
-          'স্বাগতম! আপনার সাবস্ক্রিপশন সক্রিয় রয়েছে এবং প্রিমিয়াম ড্যাশবোর্ড আনলক আছে।',
+          'স্বাগতম! আপনার সফটওয়্যার সাবস্ক্রিপশন সক্রিয় রয়েছে এবং অ্যানালিটিক্স ড্যাশবোর্ড আনলক আছে।',
       });
       // Replace location state so subsequent reloads perform a normal server check
       navigate('/dashboard', { replace: true, state: null });
@@ -259,10 +259,10 @@ export function DashboardPage() {
             🇧🇩 অফিসিয়াল বিডিঅ্যাপস সাবস্ক্রাইবার ড্যাশবোর্ড · Robi &amp; Cirkle
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-1">
-            MukiSoft Stock AI প্রিমিয়াম ড্যাশবোর্ড
+            MukiSoft Stock AI অ্যানালিটিক্স ড্যাশবোর্ড
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            আপনার সাবস্ক্রিপশন স্ট্যাটাস, ২০-ইন্ডিকেটর অ্যানালাইজার এবং প্রো মার্কেট চার্ট এখান থেকে পরিচালনা করুন।
+            আপনার সফটওয়্যার সাবস্ক্রিপশন স্ট্যাটাস, ২০-ইন্ডিকেটর টেকনিক্যাল ড্যাশবোর্ড এবং চার্ট টার্মিনাল এখান থেকে পরিচালনা করুন।
           </p>
         </div>
 
@@ -351,7 +351,7 @@ export function DashboardPage() {
                 <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                   <dt className="text-xs font-medium text-slate-500 flex items-center gap-2 shrink-0">
                     <Banknote className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span>চার্জ রেট</span>
+                    <span>সফটওয়্যার অ্যাক্সেস ফি</span>
                   </dt>
                   <dd className="text-xs font-bold text-slate-900 text-right tabular-nums">
                     ২.৭৮ টাকা /দিন{' '}
@@ -395,9 +395,12 @@ export function DashboardPage() {
                     rel="noopener noreferrer"
                     className="font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-800 whitespace-nowrap"
                   >
-                    বিনিয়োগ ঝুঁকি ও নীতিমালা
+                    শর্তাবলি ও ঝুঁকি নীতিমালা
                   </Link>
                 </div>
+                <p className="text-[11px] text-emerald-950/85 leading-relaxed pt-1 border-t border-emerald-200/70">
+                  সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee): এটি কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়; আপনার বিনিয়োগ সিদ্ধান্ত ও আর্থিক ঝুঁকি সম্পূর্ণভাবে আপনার নিজস্ব।
+                </p>
               </div>
             </div>
           </div>
@@ -437,7 +440,7 @@ export function DashboardPage() {
                     ২০-ইন্ডিকেটর AI স্টক অ্যানালাইজার
                   </h2>
                   <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                    DSE ও CSE-এর যেকোনো কোম্পানির ১৭-ফিচার XGBoost সিগন্যাল, সহজ বাংলা রিপোর্ট, স্ক্রিনশট/PDF OCR ও ম্যানুয়াল OHLCV বিশ্লেষণ করুন।
+                    DSE ও CSE-এর যেকোনো কোম্পানির ১৭-ফিচার গাণিতিক মডেল স্কোর, ২০-ইন্ডিকেটর বাংলা রিসার্চ রিপোর্ট, PDF/PNG এক্সপোর্ট, OCR ও ম্যানুয়াল OHLCV বিশ্লেষণ করুন।
                   </p>
                 </div>
               </div>
@@ -480,8 +483,8 @@ export function DashboardPage() {
                 </div>
                 <h2 className="text-sm sm:text-base font-bold text-slate-900">
                   {picks.length > 0
-                    ? `আজকের ${toBanglaDigits(picks.length)}টি হাই-অ্যাকুরেসি VIP সিগন্যাল`
-                    : 'আজকের VIP Strong Bullish Setup'}
+                    ? `আজকের ${toBanglaDigits(picks.length)}টি কোয়ান্টিটেটিভ স্ক্রিনার ম্যাচ`
+                    : 'আজকের কোয়ান্টিটেটিভ স্ক্রিনার তালিকা'}
                 </h2>
               </div>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md tabular-nums">
@@ -519,7 +522,7 @@ export function DashboardPage() {
                           </span>
                         </div>
                         <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200/80 font-mono-num tabular-nums whitespace-nowrap shrink-0">
-                          কনফিডেন্স {toBanglaDigits(pick.confidence.toFixed(1))}%
+                          মডেল স্কোর {toBanglaDigits(pick.confidence.toFixed(1))}%
                         </span>
                       </div>
 
@@ -529,7 +532,7 @@ export function DashboardPage() {
                           <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                             <span>
-                              {toBanglaDigits(pick.bull_votes)}/{toBanglaDigits(totalVotes)} বুলিশ সূচক
+                              {toBanglaDigits(pick.bull_votes)}/{toBanglaDigits(totalVotes)} পজিটিভ সূচক
                             </span>
                           </span>
                           <span className="text-slate-500 font-medium tabular-nums">
@@ -553,7 +556,7 @@ export function DashboardPage() {
                           </div>
                         </div>
                         <div className="border-l border-slate-200/80 pl-3">
-                          <div className="text-[10px] font-semibold text-slate-500">রেফারেন্স টার্গেট</div>
+                          <div className="text-[10px] font-semibold text-slate-500">রেফারেন্স রেজিস্ট্যান্স (R1)</div>
                           <div className="flex flex-wrap items-baseline gap-1.5 mt-0.5">
                             <span className="text-sm font-bold text-emerald-700">
                               ৳ {pick.target_price.toFixed(2)}
@@ -578,7 +581,7 @@ export function DashboardPage() {
                           to={`/analyzer?symbol=${encodeURIComponent(pick.symbol)}&exchange=${pick.exchange}&pick=buy`}
                           className="inline-flex items-center gap-1 text-blue-700 hover:text-blue-800"
                         >
-                          <span>AI রিপোর্ট</span>
+                          <span>কোয়ান্টিটেটিভ রিপোর্ট</span>
                           <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                         </Link>
                       </div>

@@ -80,7 +80,7 @@ export function ReportExportHeader({ symbol, exchange, refId, timestamp }: Repor
             <span className="text-blue-700 font-semibold">{REPORT_SITE_URL}</span>
           </div>
           <div className="text-xs text-slate-600 mt-0.5 font-medium">
-            {symbol} ({exchange}) — Quantitative AI Technical Analysis Report
+            {symbol} ({exchange}) — Quantitative Technical Indicator &amp; Research Summary
           </div>
         </div>
       </div>
@@ -116,8 +116,15 @@ export function ReportExportFooter({ refId, timestamp }: ReportExportFooterProps
         <div className="text-[11px] font-semibold text-slate-600 font-mono-num">
           Generated: {timestamp}
         </div>
-        <div className="pt-1 border-t border-slate-100 text-[11px] text-slate-500">
-          AI-driven quantitative research report • Visit stock.mukisoft.tech for live DSE/CSE analysis
+        <div className="pt-1.5 border-t border-slate-100 text-[10px] leading-relaxed text-slate-600 max-w-3xl space-y-1">
+          <div>
+            <strong className="text-slate-800">Disclaimer (Research Only — Not Financial Advice):</strong>{' '}
+            Automated mathematical &amp; technical indicator summary from public DSE/CSE data for educational and self-directed research purposes only. MukiSoft Technology is a software analytics provider (not a BSEC-licensed investment advisor, merchant banker, or broker) and does not guarantee returns.
+          </div>
+          <div>
+            <strong className="text-slate-800">সতর্কীকরণ:</strong>{' '}
+            এই রিপোর্টটি কেবল শিক্ষামূলক ও নিজস্ব গবেষণার জন্য স্বয়ংক্রিয় টেকনিক্যাল ইন্ডিকেটর সারাংশ—বিনিয়োগ পরামর্শ বা শেয়ার কেনার টিপস নয়; বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণ আপনার নিজের।
+          </div>
         </div>
       </div>
 
@@ -127,7 +134,7 @@ export function ReportExportFooter({ refId, timestamp }: ReportExportFooterProps
             Scan for Live
           </div>
           <div className="text-[10px] font-bold uppercase tracking-wider text-blue-700">
-            AI Report
+            Analytics
           </div>
           <div className="text-[9px] text-slate-500 mt-0.5 font-mono-num">stock.mukisoft.tech</div>
         </div>

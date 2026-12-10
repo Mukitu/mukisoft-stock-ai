@@ -1,37 +1,39 @@
-import { AlertTriangle, Cpu, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Cpu, FileText, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 export function RiskDisclosurePage() {
   return (
     <main className="max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 flex-1">
       <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 md:p-10 space-y-6 shadow-xs">
-        {/* Institutional FinTech Page Header */}
+        {/* Institutional SaaS Compliance Header */}
         <header className="border-b border-slate-200 pb-6 space-y-2.5">
           <div className="inline-flex items-center gap-2 text-xs font-semibold text-blue-800 bg-blue-50 border border-blue-200/80 px-3 py-1 rounded-md">
-            <span>রিয়েল-টাইম AI সিগন্যাল স্বচ্ছতা ও ব্যবহারের নীতিমালা • সর্বশেষ হালনাগাদ ২০২৬</span>
+            <span>আইনি সতর্কীকরণ, ব্যবহারের শর্তাবলি ও ঝুঁকি নীতিমালা • সর্বশেষ হালনাগাদ ২০২৬</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            বিনিয়োগ ঝুঁকি ও ব্যবহারকারীর সম্মতি নীতিমালা
+            শর্তাবলি, বিনিয়োগ ঝুঁকি ও ব্যবহারকারীর সম্মতি নীতিমালা
           </h1>
           <p className="text-sm font-medium text-slate-600">
-            DSE ও CSE প্রোডাকশন-রেডি রিয়েল-টাইম AI মার্কেট সিগন্যাল প্ল্যাটফর্ম
+            MukiSoft Stock AI — শিক্ষামূলক ও কোয়ান্টিটেটিভ স্টক মার্কেট রিসার্চ ও টেকনিক্যাল অ্যানালিটিক্স SaaS সফটওয়্যার
           </p>
         </header>
 
         <div className="space-y-4 text-sm text-slate-700 leading-relaxed">
           {/* Top Highlight Alert Box */}
           <section
-            aria-label="রিয়েল-টাইম মার্কেট সিগন্যাল ও নিজস্ব ঝুঁকি সতর্কতা"
+            aria-label="গুরুত্বপূর্ণ আইনি ও নিজস্ব ঝুঁকি সতর্কতা"
             className="p-5 sm:p-6 rounded-xl bg-amber-50 border border-amber-300/90 space-y-2 text-amber-950"
           >
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
               <div className="space-y-1.5">
                 <h2 className="text-base font-bold text-amber-950">
-                  ⚠️ রিয়েল-টাইম মার্কেট সিগন্যাল ও নিজস্ব ঝুঁকি সতর্কতা
+                  ⚠️ গুরুত্বপূর্ণ ঘোষণা: কেবল শিক্ষামূলক ও রিসার্চ সফটওয়্যার (Not Financial Advice)
                 </h2>
                 <p className="leading-relaxed">
-                  MukiSoft Stock AI একটি আধুনিক রিয়েল-টাইম কোয়ান্টিটেটিভ মার্কেট সিগন্যাল ও টেকনিক্যাল অ্যানালাইসিস প্ল্যাটফর্ম। আমাদের ১৭-ফিচার XGBoost মডেল এবং ২০-ইন্ডিকেটর ইঞ্জিন সর্বোচ্চ গাণিতিক নির্ভুলতায় লাইভ মার্কেট সিগন্যাল, টার্গেট ও স্টপ-লস প্রদান করে। তবে পুঁজিবাজারের গতিবিধি সবসময় তাৎক্ষণিক লাইভ মার্কেট চাহিদা ও পরিস্থিতির ওপর নির্ভরশীল—তাই চূড়ান্ত ট্রেডিং সিদ্ধান্ত ও ঝুঁকি (Self-Risk) সম্পূর্ণভাবে ব্যবহারকারীর নিজের।
+                  <strong>MukiSoft Technology</strong> একটি সফটওয়্যার ও ডেটা অ্যানালিটিক্স সেবাদাতা প্রতিষ্ঠান—এটি কোনো{' '}
+                  <strong>BSEC (Bangladesh Securities and Exchange Commission)-নিবন্ধিত বিনিয়োগ উপদেষ্টা (Investment Advisor), মার্চেন্ট ব্যাংকার, পোর্টফোলিও ম্যানেজার বা স্টক ব্রোকার নয়</strong>।
+                  MukiSoft Stock AI প্ল্যাটফর্মে প্রদর্শিত সকল টেকনিক্যাল ইন্ডিকেটর, ML মডেল স্কোর, R1/S1 লেভেল এবং স্ক্রিনার ফলাফল পাবলিক DSE ও CSE মার্কেট ডেটা থেকে স্বয়ংক্রিয় গাণিতিক সূত্রে হিসাবকৃত আউটপুট—যা শুধুমাত্র শিক্ষামূলক ও ব্যবহারকারীর নিজস্ব গবেষণার জন্য প্রদর্শিত হয়। আমরা কোনো ব্যক্তিগত বিনিয়োগ পরামর্শ, শেয়ার কেনাবেচার টিপস বা মুনাফার গ্যারান্টি প্রদান করি না।
                 </p>
               </div>
             </div>
@@ -44,11 +46,11 @@ export function RiskDisclosurePage() {
                 <Cpu className="w-4 h-4" />
               </div>
               <h2 className="text-base font-bold text-slate-900">
-                ১. প্রোডাকশন-রেডি রিয়েল-টাইম সিগন্যাল প্ল্যাটফর্ম (সিগন্যাল ইঞ্জিন)
+                ১. কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স SaaS টুল
               </h2>
             </div>
             <p className="leading-relaxed">
-              MukiSoft Stock AI সরাসরি লাইভ মার্কেট ডেটা বিশ্লেষণ করে ব্যবহারকারীদের দ্রুত ও কার্যকর ট্রেডিং সিদ্ধান্ত নিতে সহায়তা করার জন্য তৈরি একটি রিয়েল-টাইম সিগন্যাল ও অ্যানালাইসিস টুল। এটি কোনো BSEC-নিবন্ধিত ব্রোকারেজ হাউজ বা ব্যক্তিগত তহবিল ব্যবস্থাপক নয়; বরং একটি প্রযুক্তিগত সিদ্ধান্ত-সহায়ক প্ল্যাটফর্ম মাত্র।
+              MukiSoft Stock AI হলো একটি স্ব-পরিচালিত (self-directed) কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স সফটওয়্যার। এই টুলটি ঐতিহাসিক OHLCV ডেটার ওপর SMA, EMA, RSI, MACD, Bollinger Bands, ATR-ভিত্তিক R1/S1 লেভেল এবং ১৭-ফিচার গাণিতিক মডেল প্রয়োগ করে চার্ট ও সারাংশ তৈরি করে। এটি কোনো বিনিয়োগ পরামর্শ, অ্যাসেট ম্যানেজমেন্ট বা ব্রোকারেজ সেবা নয়।
             </p>
           </section>
 
@@ -59,11 +61,11 @@ export function RiskDisclosurePage() {
                 <ShieldAlert className="w-4 h-4" />
               </div>
               <h2 className="text-base font-bold text-slate-900">
-                ২. পুঁজিবাজারের ঝুঁকি ও ব্যবহারকারীর একক দায়ভার (Zero Legal Binding)
+                ২. পুঁজিবাজারের ঝুঁকি, মুনাফার নিশ্চয়তা না থাকা ও ব্যবহারকারীর একক দায়ভার
               </h2>
             </div>
             <p className="leading-relaxed">
-              ঢাকা স্টক এক্সচেঞ্জ (DSE) ও চট্টগ্রাম স্টক এক্সচেঞ্জ (CSE)-এ যেকোনো বিনিয়োগ সর্বদা লাইভ মার্কেট ওঠানামার অধীন। আমাদের AI মডেল সর্বোচ্চ নির্ভুলতায় সম্ভাব্য শক্তিশালী শেয়ার শনাক্ত করলেও শতভাগ মুনাফার নিশ্চয়তা পুঁজিবাজারে সম্ভব নয়। এই প্ল্যাটফর্মের সিগন্যাল ব্যবহার করে শেয়ার ক্রয়-বিক্রয়ের ফলে অর্জিত যেকোনো লাভ বা ক্ষতির সম্পূর্ণ দায়ভার একান্তই ব্যবহারকারীর নিজের, এবং এ বিষয়ে MukiSoft Stock AI বা MukiSoft Technology-র কোনো আর্থিক বা আইনি বাধ্যবাধকতা থাকবে না।
+              ঢাকা স্টক এক্সচেঞ্জ (DSE) ও চট্টগ্রাম স্টক এক্সচেঞ্জ (CSE)-এ যেকোনো শেয়ার ক্রয়-বিক্রয় উল্লেখযোগ্য আর্থিক ঝুঁকি ও বাজার ওঠানামার অধীন। অতীতের গাণিতিক ডেটা বা টেকনিক্যাল ইন্ডিকেটরের অবস্থান ভবিষ্যতের বাজার ফলাফল বা মুনাফার কোনো নিশ্চয়তা দেয় না। এই সফটওয়্যারের কোনো ডেটা, স্ক্রিনার বা এক্সপোর্টকৃত রিপোর্ট দেখে ব্যবহারকারী কোনো বিনিয়োগ সিদ্ধান্ত নিলে তার লাভ বা ক্ষতির সম্পূর্ণ দায়ভার একান্তই ব্যবহারকারীর নিজের, এবং এ বিষয়ে MukiSoft Stock AI বা MukiSoft Technology-র কোনো আর্থিক বা আইনি দায়বদ্ধতা থাকবে না।
             </p>
           </section>
 
@@ -73,12 +75,31 @@ export function RiskDisclosurePage() {
               <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
                 <ShieldCheck className="w-4 h-4" />
               </div>
+            <h2 className="text-base font-bold text-slate-900">
+              ৩. সফটওয়্যার সাবস্ক্রিপশন ফি ও ব্যবহারকারীর সম্মতি (SaaS Tool Access Fee)
+            </h2>
+            </div>
+            <p className="leading-relaxed">
+              BDApps (Robi &amp; Cirkle) সাবস্ক্রিপশন গ্রহণের পূর্বে প্রতিটি ব্যবহারকারীকে বাধ্যতামূলকভাবে &lsquo;I Agree&rsquo; সম্মতি প্রদান করতে হয়। নির্ধারিত ফি (২.৭৮ টাকা/দিন ভ্যাট+এসডি+এসসি সহ) শুধুমাত্র একটি{' '}
+              <strong className="text-slate-900">সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee)</strong>, যা আনলিমিটেড কোয়ান্টিটেটিভ স্ক্রিনার স্ক্যান, মাল্টি-ইন্ডিকেটর টেকনিক্যাল ড্যাশবোর্ড এবং ডাউনলোডযোগ্য PDF/PNG রিসার্চ রিপোর্ট আনলক করার জন্য প্রযোজ্য—কখনোই আর্থিক পরামর্শ বা নিশ্চিত মুনাফার ফি নয়।{' '}
+              <strong className="text-slate-900">
+                আমরা কোনো বিনিয়োগ পরামর্শ, পোর্টফোলিও ম্যানেজমেন্ট বা শেয়ার কেনাবেচার টিপস বিক্রি করি না; আপনার বিনিয়োগ সিদ্ধান্ত ও আর্থিক ঝুঁকি সম্পূর্ণভাবে আপনার নিজস্ব।
+              </strong>
+            </p>
+          </section>
+
+          {/* Section 4 */}
+          <section className="p-5 sm:p-6 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-slate-200 text-slate-700 flex items-center justify-center shrink-0">
+                <FileText className="w-4 h-4" />
+              </div>
               <h2 className="text-base font-bold text-slate-900">
-                ৩. সাবস্ক্রিপশন ও ব্যবহারকারীর সম্মতি (I Agree Consent)
+                ৪. স্বয়ংক্রিয় রিপোর্ট, OCR ও পাবলিক ডেটার সীমাবদ্ধতা
               </h2>
             </div>
             <p className="leading-relaxed">
-              BDApps (Robi &amp; Cirkle) সাবস্ক্রিপশন গ্রহণের পূর্বে প্রতিটি ব্যবহারকারীকে বাধ্যতামূলকভাবে &lsquo;I Agree&rsquo; সম্মতি প্রদান করতে হয়। সাবস্ক্রিপশন ফি শুধুমাত্র প্রোডাকশন-রেডি রিয়েল-টাইম AI সিগন্যাল, লাইভ চার্ট ও কোয়ান্টিটেটিভ অ্যানালাইসিস ড্যাশবোর্ড ব্যবহারের অ্যাক্সেস ফি—কোনো নিশ্চিত আর্থিক মুনাফার চুক্তি নয়।
+              ডাউনলোডকৃত PNG/PDF রিসার্চ রিপোর্ট, ডকুমেন্ট OCR আউটপুট এবং R1/S1 টেকনিক্যাল লেভেলসমূহ ব্যবহারকারীর প্রদত্ত বা পাবলিকলি প্রাপ্ত ডেটার ওপর ভিত্তি করে স্বয়ংক্রিয়ভাবে তৈরি হয়। যেকোনো বিনিয়োগ সিদ্ধান্তের পূর্বে অফিশিয়াল DSE/CSE প্রকাশনা ও প্রয়োজনে BSEC-নিবন্ধিত লাইসেন্সপ্রাপ্ত আর্থিক উপদেষ্টার মাধ্যমে তথ্য যাচাই করে নেওয়ার পরামর্শ দেওয়া হলো।
             </p>
           </section>
         </div>
@@ -86,7 +107,7 @@ export function RiskDisclosurePage() {
         {/* Footer Return Actions */}
         <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
           <span className="text-slate-500">
-            MukiSoft Technology · DSE &amp; CSE Real-Time AI Market Signal Platform
+            MukiSoft Technology · Educational &amp; Quantitative Stock Research Analytics SaaS
           </span>
           <div className="flex items-center gap-2.5">
             <Link

@@ -31,7 +31,7 @@ export function WhatsAppReportBanner() {
           <WhatsAppIcon className="w-5 h-5" />
         </div>
         <p className="text-xs sm:text-sm font-medium text-emerald-950 leading-relaxed">
-          এই শেয়ারটি নিয়ে অন্যান্য ট্রেডারদের সাথে আলোচনা ও AI সিগন্যাল শেয়ার করতে আমাদের অফিশিয়াল WhatsApp কমিউনিটিতে যোগ দিন।
+          টেকনিক্যাল চার্ট, ইন্ডিকেটর ও কোয়ান্টিটেটিভ রিসার্চ নিয়ে শিক্ষামূলক আলোচনায় যুক্ত হতে আমাদের অফিশিয়াল WhatsApp কমিউনিটিতে যোগ দিন।
         </p>
       </div>
       <a
@@ -58,11 +58,11 @@ export function FloatingWhatsAppButton() {
       target="_blank"
       rel="noopener noreferrer"
       data-export-ignore="true"
-      aria-label="Join Official WhatsApp Trader Community"
+      aria-label="Join Official WhatsApp Research Community"
       className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40 inline-flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-lg border border-emerald-500/40 transition-all hover:shadow-xl"
     >
       <WhatsAppIcon className="w-4 h-4 shrink-0" />
-      <span>Trader Community</span>
+      <span>Research Community</span>
     </a>
   );
 }

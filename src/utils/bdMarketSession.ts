@@ -162,9 +162,9 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
       session_phase: 'REGULAR',
       cardTiming: 'রিয়েল-টাইম টেকনিক্যাল পর্যবেক্ষণ (Live)',
       badge: `লাইভ মার্কেট সেশন চলছে (${MARKET_SCHEDULE_LABELS.regularRangeBn} · পোস্ট-ক্লোজিং ${MARKET_SCHEDULE_LABELS.postClosingShortBn})`,
-      headline: 'লাইভ AI টেকনিক্যাল র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
+      headline: 'লাইভ কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল মোমেন্টাম ফিল্টার',
       subtext:
-        'রিয়েল-টাইম বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ',
+        'পাবলিক DSE/CSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর সূত্রে ফিল্টার করা শিক্ষামূলক ও নিজস্ব রিসার্চ স্ক্রিনার তালিকা',
       bd_time: bdTime,
     };
   }
@@ -177,9 +177,9 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
       session_phase: 'POST_CLOSING',
       cardTiming: 'পোস্ট-ক্লোজিং সেশন পর্যবেক্ষণ (Post-Closing)',
       badge: `পোস্ট-ক্লোজিং সেশন চলছে (${MARKET_SCHEDULE_LABELS.postClosingRangeBn} · মূল সেশন ${MARKET_SCHEDULE_LABELS.regularRangeBn})`,
-      headline: 'লাইভ AI টেকনিক্যাল র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
+      headline: 'লাইভ কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল মোমেন্টাম ফিল্টার',
       subtext:
-        'পোস্ট-ক্লোজিং বাজার দর, ১৭-ফিচার XGBoost ML ও ২০-ইন্ডিকেটর ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ',
+        'পাবলিক পোস্ট-ক্লোজিং ডেটা, ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর সূত্রে ফিল্টার করা শিক্ষামূলক টেকনিক্যাল স্ক্রিনার তালিকা',
       bd_time: bdTime,
     };
   }
@@ -192,9 +192,9 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
       session_phase: 'WEEKEND',
       cardTiming: `বৃহস্পতিবার ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} ক্লোজিং ডেটা লকড`,
       badge: `সাপ্তাহিক মার্কেট বন্ধ - বৃহস্পতিবার ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} ক্লোজিং ডেটা লকড · পরবর্তী সেশন রবিবার সকাল ${MARKET_SCHEDULE_LABELS.openClockBn}টা`,
-      headline: 'সাপ্তাহিক AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
+      headline: 'সাপ্তাহিক কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল ফিল্টার ডেটা',
       subtext:
-        'বৃহস্পতিবারের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর বিশ্লেষণে চিহ্নিত রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ তালিকা',
+        'বৃহস্পতিবারের পাবলিক ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর গাণিতিক বিশ্লেষণে ফিল্টার করা শিক্ষামূলক ও রিসার্চ টেকনিক্যাল তালিকা',
       bd_time: bdTime,
     };
   }
@@ -206,8 +206,8 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
       session_phase: 'PRE_MARKET',
       cardTiming: `পূর্ববর্তী ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST ক্লোজিং ডেটা লকড`,
       badge: `প্রি-মার্কেট প্রস্তুতি · আজ সকাল ${MARKET_SCHEDULE_LABELS.openClockBn}টায় লেনদেন শুরু (${MARKET_SCHEDULE_LABELS.regularRangeBn})`,
-      headline: 'প্রি-মার্কেট AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
-      subtext: `সর্বশেষ ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক টেকনিক্যাল তালিকা`,
+      headline: 'প্রি-মার্কেট কোয়ান্টিটেটিভ স্ক্রিনার: ক্লোজিং টেকনিক্যাল ফিল্টার',
+      subtext: `সর্বশেষ ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST পাবলিক ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক টেকনিক্যাল রিসার্চ তালিকা`,
       bd_time: bdTime,
     };
   }
@@ -220,8 +220,8 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
       session_phase: 'POST_MARKET_BUFFER',
       cardTiming: `পোস্ট-ক্লোজিং সমাপ্ত · ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST-এ ডেটা লক হবে`,
       badge: `মার্কেট বন্ধ (${MARKET_SCHEDULE_LABELS.postCloseBn}) · চূড়ান্ত ক্লোজিং ডেটা ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST-এ লক হবে`,
-      headline: 'ডেইলি AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
-      subtext: `পোস্ট-ক্লোজিং (${MARKET_SCHEDULE_LABELS.postClosingRangeBn}) পরবর্তী সর্বশেষ ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক টেকনিক্যাল তালিকা`,
+      headline: 'ডেইলি কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল ফিল্টার ডেটা',
+      subtext: `পোস্ট-ক্লোজিং (${MARKET_SCHEDULE_LABELS.postClosingRangeBn}) পরবর্তী সর্বশেষ পাবলিক ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক টেকনিক্যাল রিসার্চ তালিকা`,
       bd_time: bdTime,
     };
   }
@@ -232,8 +232,8 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
     session_phase: 'DAILY_LOCK',
     cardTiming: `সর্বশেষ ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} BST ক্লোজিং বিশ্লেষণ লকড`,
     badge: `মার্কেট বন্ধ - সর্বশেষ ${MARKET_SCHEDULE_LABELS.postMarketReadyBn} ক্লোজিং ডেটা লকড · পরবর্তী সেশন সকাল ${MARKET_SCHEDULE_LABELS.openClockBn}টা BST`,
-    headline: 'ডেইলি AI র‍্যাডার: Strong Bullish Setup পর্যবেক্ষণ',
-    subtext: 'আজকের ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক টেকনিক্যাল তালিকা',
+    headline: 'ডেইলি কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল ফিল্টার ডেটা',
+    subtext: 'আজকের পাবলিক ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক টেকনিক্যাল রিসার্চ তালিকা',
     bd_time: bdTime,
   };
 }

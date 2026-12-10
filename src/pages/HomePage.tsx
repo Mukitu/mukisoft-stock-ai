@@ -164,16 +164,16 @@ export function HomePage() {
           {/* Block 1: Compact Hero Header (order-1 on mobile, top-left on lg desktop) */}
           <div className="order-1 lg:col-span-7 lg:col-start-1 lg:row-start-1 flex flex-col justify-end space-y-2.5 sm:space-y-4 min-w-0">
             <div className="text-[11px] sm:text-xs font-semibold text-blue-700 tracking-wide leading-snug">
-              ৯৮% ভ্যালিডেটেড কোয়ান্টিটেটিভ ইঞ্জিন · DSE ও CSE রিয়েল-টাইম অ্যানালিটিক্স
+              কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স প্ল্যাটফর্ম · DSE ও CSE
             </div>
 
             <h1 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-slate-900 leading-[1.18] tracking-tight max-w-2xl">
-              অনুমানে নয়, <span className="text-blue-700">তথ্য ও MukiSoft AI-এর বিশ্লেষণে</span> মার্কেট বুঝুন
+              অনুমানে নয়, <span className="text-blue-700">ডেটা ও টেকনিক্যাল অ্যানালিটিক্সে</span> মার্কেট গবেষণা করুন
             </h1>
 
             <p className="hidden sm:block text-slate-600 text-sm sm:text-base lg:text-lg leading-relaxed max-w-2xl">
-              ঢাকা ও চট্টগ্রাম স্টক এক্সচেঞ্জের যেকোনো শেয়ারের ১৭-ফিচার XGBoost মডেল এবং ২০-ইন্ডিকেটর
-              কনসেনসাস ইঞ্জিন দিয়ে গাণিতিক বিশ্লেষণ দেখুন। পরিষ্কার সাপোর্ট, রেজিস্ট্যান্স ও সহজ বাংলা ডেটা রিপোর্ট পান মুহূর্তেই।
+              ঢাকা ও চট্টগ্রাম স্টক এক্সচেঞ্জের (DSE ও CSE) পাবলিক মার্কেট ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর
+              অ্যানালিটিক্স ইঞ্জিনের মাধ্যমে শিক্ষামূলক ও নিজস্ব গবেষণার জন্য R1/S1 টেকনিক্যাল লেভেল ও বাংলা ডেটা রিপোর্ট তৈরি করুন।
             </p>
           </div>
 
@@ -188,7 +188,7 @@ export function HomePage() {
             className="order-3 lg:col-span-7 lg:col-start-1 lg:row-start-2 flex flex-col justify-start space-y-5 min-w-0 pt-1 lg:pt-0 scroll-mt-20"
           >
             <p className="sm:hidden text-slate-600 text-xs leading-relaxed">
-              DSE ও CSE-এর যেকোনো শেয়ারের ১৭-ফিচার XGBoost মডেল ও ২০-ইন্ডিকেটর কনসেনসাস বিশ্লেষণ দেখুন।
+              পাবলিক DSE ও CSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর টেকনিক্যাল অ্যানালিটিক্স দেখুন (শিক্ষামূলক রিসার্চ টুল)।
             </p>
 
             {/* Quick Search Form */}
@@ -220,7 +220,7 @@ export function HomePage() {
                 disabled={isCheckingQuota}
                 className="w-full sm:w-auto bg-blue-700 hover:bg-blue-800 disabled:opacity-65 text-white font-semibold px-6 py-3 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {isCheckingQuota ? 'যাচাই হচ্ছে...' : 'বিশ্লেষণ দেখুন'}
+                {isCheckingQuota ? 'যাচাই হচ্ছে...' : 'টেকনিক্যাল বিশ্লেষণ দেখুন'}
               </button>
             </form>
 
@@ -243,16 +243,16 @@ export function HomePage() {
             {/* Trust Metrics Row */}
             <div className="pt-4 grid grid-cols-3 gap-3 sm:gap-6 max-w-lg border-t border-slate-200 min-w-0">
               <div className="min-w-0">
-                <div className="text-lg sm:text-2xl font-bold text-slate-900 font-mono-num">98%</div>
-                <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">ভ্যালিডেশন অ্যাকুরেসি</div>
+                <div className="text-lg sm:text-2xl font-bold text-slate-900 font-mono-num">17+</div>
+                <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">কোয়ান্টিটেটিভ ফিচার</div>
               </div>
               <div className="min-w-0">
                 <div className="text-lg sm:text-2xl font-bold text-slate-900 font-mono-num">20</div>
-                <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">টেকনিক্যাল কনসেনসাস</div>
+                <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">টেকনিক্যাল ইন্ডিকেটর</div>
               </div>
               <div className="min-w-0">
                 <div className="text-lg sm:text-2xl font-bold text-slate-900 font-mono-num">DSE · CSE</div>
-                <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">দুই এক্সচেঞ্জ সাপোর্ট</div>
+                <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">পাবলিক ডেটা অ্যানালিটিক্স</div>
               </div>
             </div>
           </div>
@@ -268,7 +268,7 @@ export function HomePage() {
                 <span className="text-xs font-semibold text-emerald-700">{session.badge}</span>
                 {picks.length > 0 && (
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100/80 text-emerald-900 border border-emerald-200">
-                    আজকের {toBanglaDigits(picks.length)}টি হাই-অ্যাকুরেসি সিগন্যাল
+                    স্ক্রিনার ফিল্টারে {toBanglaDigits(picks.length)}টি টেকনিক্যাল ম্যাচ
                     {!isSubscribed && lockedCount > 0 ? ` · ${toBanglaDigits(lockedCount)}টি লকড` : ''}
                   </span>
                 )}
@@ -293,7 +293,7 @@ export function HomePage() {
               <div className="flex items-start sm:items-center gap-2 text-slate-700 min-w-0">
                 <Lock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5 sm:mt-0" />
                 <span>
-                  শীর্ষ ২টি Strong Bullish Setup পর্যবেক্ষণ <strong className="text-emerald-700">সম্পূর্ণ ফ্রি</strong>। বাকি {toBanglaDigits(lockedCount)}টি VIP বিশ্লেষণ আনলক করতে Robi &amp; Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।
+                  প্রথম ২টি কোয়ান্টিটেটিভ স্ক্রিনার ফলাফল দেখা <strong className="text-emerald-700">সম্পূর্ণ ফ্রি</strong>। বাকি {toBanglaDigits(lockedCount)}টি স্ক্রিনার ম্যাচ, আনলিমিটেড ড্যাশবোর্ড ও PDF/PNG রিসার্চ রিপোর্ট আনলক করতে সফটওয়্যার সাবস্ক্রিপশন নিন।
                 </span>
               </div>
               <button
@@ -325,7 +325,7 @@ export function HomePage() {
                   )}
                   <p className="text-sm font-semibold text-slate-800">{LIVE_FEED_WAITING_BN}</p>
                   <p className="text-xs text-slate-500 max-w-lg mx-auto">
-                    কোনো ডেমো বা অনুমানভিত্তিক স্টক দেখানো হয় না। লাইভ সার্ভার প্রস্তুত হলেই প্রকৃত ১৪–২০/২০ Strong Bullish Setup তালিকা স্বয়ংক্রিয়ভাবে লোড হবে।
+                    কোনো ডেমো বা অনুমানভিত্তিক ডেটা দেখানো হয় না। পাবলিক ডেটা ফিড প্রস্তুত হলেই ১৪–২০/২০ টেকনিক্যাল স্কোর পূরণকারী তালিকা স্বয়ংক্রিয়ভাবে লোড হবে।
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                     <button
@@ -349,10 +349,10 @@ export function HomePage() {
               ) : (
                 <>
                   <p className="text-sm font-semibold text-slate-800">
-                    বর্তমান রিয়েল-টাইম স্ক্যানে কোনো কোম্পানি একসাথে ML Strong Bullish Setup এবং ১৪/২০+ ইতিবাচক সূচকের কঠোর শর্ত পূরণ করেনি।
+                    বর্তমান স্ক্রিনার স্ক্যানে কোনো কোম্পানি একসাথে গাণিতিক মডেল ও ১৪/২০+ বুলিশ ইন্ডিকেটরের কঠোর ফিল্টার শর্ত পূরণ করেনি।
                   </p>
                   <p className="text-xs text-slate-500">
-                    আমরা কখনোই Hold বা Sideways স্টককে জোরপূর্বক Strong Bullish Setup হিসেবে দেখাই না।
+                    মিশ্র বা সাইডওয়ে ইন্ডিকেটরযুক্ত শেয়ারকে জোরপূর্বক বুলিশ স্ক্রিনার তালিকায় যুক্ত করা হয় না।
                   </p>
                   <Link
                     to="/analyzer"
@@ -384,7 +384,7 @@ export function HomePage() {
                           handleLockedCardClick(item);
                         }
                       }}
-                      aria-label={`প্রিমিয়াম Strong Bullish Setup পর্যবেক্ষণ #${idx + 1} আনলক করতে সাবস্ক্রাইব করুন`}
+                      aria-label={`কোয়ান্টিটেটিভ স্ক্রিনার ফলাফল #${idx + 1} আনলক করতে সাবস্ক্রাইব করুন`}
                       className="relative overflow-hidden bg-white border border-slate-200 hover:border-blue-600/70 rounded-xl p-5 transition-all flex flex-col justify-between w-full min-w-0 cursor-pointer group focus:outline-none focus:ring-2 focus:ring-blue-700"
                     >
                       {/* Redacted Blurred Underlying Placeholder (Zero Fake Prices) */}
@@ -397,7 +397,7 @@ export function HomePage() {
                             <div className="text-lg font-bold text-slate-900 mt-0.5">••••••••</div>
                           </div>
                           <div className="text-right">
-                            <div className="text-[11px] text-slate-500 font-mono-num">কনফিডেন্স ••.%</div>
+                            <div className="text-[11px] text-slate-500 font-mono-num">মডেল স্কোর ••.%</div>
                           </div>
                         </div>
 
@@ -411,11 +411,11 @@ export function HomePage() {
 
                         <div className="grid grid-cols-2 gap-3 pb-4 border-b border-slate-100 text-xs">
                           <div>
-                            <div className="text-slate-500">মডেল রেফারেন্স টার্গেট</div>
+                            <div className="text-slate-500">মডেল রেফারেন্স রেজিস্ট্যান্স (R1)</div>
                             <div className="font-bold text-emerald-700 font-mono-num text-sm mt-0.5">৳ ••••</div>
                           </div>
                           <div>
-                            <div className="text-slate-500">ঝুঁকি রেফারেন্স (স্টপ-লস)</div>
+                            <div className="text-slate-500">টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1)</div>
                             <div className="font-bold text-rose-700 font-mono-num text-sm mt-0.5">৳ ••••</div>
                           </div>
                         </div>
@@ -423,7 +423,7 @@ export function HomePage() {
                         <div className="flex items-center justify-between pt-3.5 gap-2">
                           <span className="text-xs text-slate-500">{session.cardTiming}</span>
                           <span className="px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold">
-                            AI রিপোর্ট
+                            কোয়ান্টিটেটিভ রিপোর্ট →
                           </span>
                         </div>
                       </div>
@@ -439,7 +439,7 @@ export function HomePage() {
                             {sectorLabel} · #{idx + 1}
                           </div>
                           <p className="text-xs sm:text-[13px] font-bold text-slate-900 leading-snug">
-                            🔒 প্রিমিয়াম Strong Bullish Setup পর্যবেক্ষণ • আনলক করতে সাবস্ক্রাইব করুন
+                            🔒 কোয়ান্টিটেটিভ স্ক্রিনার ফলাফল • সফটওয়্যার অ্যাক্সেস দিয়ে আনলক করুন
                           </p>
                         </div>
 
@@ -478,7 +478,7 @@ export function HomePage() {
                         </div>
                         <div className="text-right shrink-0">
                           <div className="text-[11px] text-slate-500 font-mono-num">
-                            কনফিডেন্স {item.confidence.toFixed(1)}%
+                            মডেল স্কোর {item.confidence.toFixed(1)}%
                           </div>
                         </div>
                       </div>
@@ -507,13 +507,13 @@ export function HomePage() {
 
                       <div className="grid grid-cols-2 gap-3 pb-4 border-b border-slate-100 text-xs">
                         <div>
-                          <div className="text-slate-500">মডেল রেফারেন্স টার্গেট</div>
+                          <div className="text-slate-500">মডেল রেফারেন্স রেজিস্ট্যান্স (R1)</div>
                           <div className="font-bold text-emerald-700 font-mono-num text-sm mt-0.5">
                             ৳ {item.target_price.toFixed(2)}
                           </div>
                         </div>
                         <div>
-                          <div className="text-slate-500">ঝুঁকি রেফারেন্স (স্টপ-লস)</div>
+                          <div className="text-slate-500">টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1)</div>
                           <div className="font-bold text-rose-700 font-mono-num text-sm mt-0.5">
                             ৳ {item.stop_loss.toFixed(2)}
                           </div>
@@ -531,7 +531,7 @@ export function HomePage() {
                         disabled={isCheckingQuota}
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        <span>AI রিপোর্ট</span>
+                        <span>কোয়ান্টিটেটিভ রিপোর্ট</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -547,12 +547,12 @@ export function HomePage() {
       <section className="py-12 sm:py-16 bg-white border-b border-slate-200 w-full max-w-full overflow-x-hidden">
         <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 min-w-0">
           <div className="max-w-2xl mb-10 sm:mb-12 space-y-2">
-            <div className="text-xs font-semibold text-blue-700">কোয়ান্টিটেটিভ আর্কিটেকচার</div>
+            <div className="text-xs font-semibold text-blue-700">কোয়ান্টিটেটিভ অ্যানালিটিক্স আর্কিটেকচার</div>
             <h2 className="text-xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-              কেন MukiSoft AI বাংলাদেশের বিনিয়োগকারীদের প্রথম পছন্দ?
+              কেন নিজস্ব মার্কেট রিসার্চের জন্য MukiSoft AI ব্যবহার করবেন?
             </h2>
             <p className="text-slate-600 text-sm">
-              আবেগ বা গুজব নয়—সত্যিকারের ঐতিহাসিক OHLCV ডেটা, XGBoost ML এবং ২০-ইন্ডিকেটর কনসেনসাস ভিত্তিক রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ।
+              কোনো শেয়ার কেনার টিপস বা বিনিয়োগ পরামর্শ নয়—পাবলিক DSE/CSE ঐতিহাসিক OHLCV ডেটা, গাণিতিক মডেল এবং ২০টি টেকনিক্যাল ইন্ডিকেটরের স্বয়ংক্রিয় বিশ্লেষণ, কেবল শিক্ষামূলক ও রিসার্চ ব্যবহারের জন্য।
             </p>
           </div>
 
@@ -561,23 +561,23 @@ export function HomePage() {
               <BarChart3 className="w-6 h-6 text-blue-700" />
               <h3 className="text-base font-bold text-slate-900">১৭-ফিচার XGBoost + ২০ সূচক</h3>
               <p className="text-slate-600 text-sm leading-relaxed">
-                DSE ও CSE-এর ৯০-দিনের ঐতিহাসিক প্রাইস অ্যাকশন থেকে SMA, EMA, Wilder RSI, MACD, Bollinger Bands ও ভলিউম রেশিও যাচাই করে।
+                DSE ও CSE-এর ৯০-দিনের ঐতিহাসিক প্রাইস অ্যাকশন থেকে SMA, EMA, Wilder RSI, MACD, Bollinger Bands ও ভলিউম রেশিও স্বয়ংক্রিয়ভাবে হিসাব করে।
               </p>
             </div>
 
             <div className="bg-slate-50 border border-slate-200 p-5 sm:p-6 rounded-xl space-y-3 min-w-0">
               <ShieldCheck className="w-6 h-6 text-emerald-700" />
-              <h3 className="text-base font-bold text-slate-900">রেফারেন্স টার্গেট ও স্টপ-লস লেভেল</h3>
+              <h3 className="text-base font-bold text-slate-900">গাণিতিক R1 ও S1 টেকনিক্যাল লেভেল</h3>
               <p className="text-slate-600 text-sm leading-relaxed">
-                ২০-দিনের সাপোর্ট-রেজিস্ট্যান্স ও ATR ভোলাটিলিটি বিশ্লেষণ করে প্রতিটি শেয়ারের গাণিতিক রেফারেন্স টার্গেট ও ঝুঁকি লেভেল প্রদর্শন করে।
+                ২০-দিনের সাপোর্ট-রেজিস্ট্যান্স ও ATR ভোলাটিলিটি সূত্র প্রয়োগ করে ঐতিহাসিক ডেটা থেকে গাণিতিক রেজিস্ট্যান্স (R1) ও সাপোর্ট (S1) লেভেল দেখায়।
               </p>
             </div>
 
             <div className="bg-slate-50 border border-slate-200 p-5 sm:p-6 rounded-xl space-y-3 min-w-0">
               <MessageSquareText className="w-6 h-6 text-slate-800" />
-              <h3 className="text-base font-bold text-slate-900">সহজ বাংলায় বিশ্লেষণ ও ট্রেডিংভিউ চার্ট</h3>
+              <h3 className="text-base font-bold text-slate-900">বাংলা রিসার্চ রিপোর্ট ও প্রো চার্ট</h3>
               <p className="text-slate-600 text-sm leading-relaxed">
-                প্রতিটি স্টকের জন্য সহজ বাংলায় ২০-ইন্ডিকেটর রিপোর্ট, স্ক্রিনশট/PDF OCR এবং প্রো ক্যান্ডেলস্টিক চার্ট।
+                শিক্ষামূলক ও নিজস্ব গবেষণার জন্য বাংলায় ২০-ইন্ডিকেটর সারাংশ, ডাউনলোডযোগ্য PDF/PNG রিসার্চ শিট, OCR ও ক্যান্ডেলস্টিক চার্ট।
               </p>
             </div>
           </div>
@@ -594,7 +594,7 @@ export function HomePage() {
                 আপনার DSE ও CSE মার্কেট বিশ্লেষণকে ডেটা-চালিত করুন আজই
               </h2>
               <p className="text-slate-300 text-sm leading-relaxed">
-                কোনো পাসওয়ার্ড ছাড়াই আপনার Robi &amp; Cirkle নম্বর দিয়ে যুক্ত হন এবং DSE ও CSE শেয়ারের টেকনিক্যাল সিগন্যাল ও ক্যান্ডেলস্টিক চার্ট পর্যবেক্ষণ করুন।
+                সফটওয়্যার ও অ্যানালিটিক্স ড্যাশবোর্ড সাবস্ক্রিপশনের মাধ্যমে আপনার Robi &amp; Cirkle নম্বর দিয়ে যুক্ত হয়ে আনলিমিটেড স্ক্রিনার স্ক্যান, টেকনিক্যাল ইন্ডিকেটর ও ক্যান্ডেলস্টিক চার্ট ব্যবহার করুন।
               </p>
             </div>
             <div className="flex flex-wrap gap-3 shrink-0 w-full md:w-auto">

@@ -47,7 +47,7 @@ export class QuotaExceededError extends Error {
   constructor(quota: FreeQuotaState, message?: string) {
     super(
       message ||
-        'আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে! আনলিমিটেড অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।'
+        'আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে! আনলিমিটেড সফটওয়্যার ড্যাশবোর্ড অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।'
     );
     this.name = 'QuotaExceededError';
     this.quota = quota;

@@ -6,7 +6,7 @@ interface SelfRiskDisclaimerBannerProps {
 }
 
 export const SELF_RISK_DISCLAIMER_TEXT_BN =
-  '⚠️ রিয়েল-টাইম মার্কেট সিগন্যাল ও নিজস্ব ঝুঁকি সতর্কতা (Self-Risk Disclaimer): MukiSoft Stock AI একটি রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ প্ল্যাটফর্ম (কোনো BSEC-নিবন্ধিত ব্রোকারেজ হাউজ বা আর্থিক উপদেষ্টা নয়)। এখানে প্রদর্শিত সকল স্কোর, টার্গেট ও স্টপ-লস লাইভ ডেটা ও অ্যালগরিদম-ভিত্তিক প্রযুক্তিগত সিগন্যাল—চূড়ান্ত ট্রেডিং সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণভাবে আপনার নিজের।';
+  '⚠️ শিক্ষামূলক ও নিজস্ব ঝুঁকি সতর্কতা (Research & Self-Risk Disclaimer): MukiSoft Stock AI একটি শিক্ষামূলক ও কোয়ান্টিটেটিভ রিসার্চ/টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স সফটওয়্যার (MukiSoft Technology কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা, মার্চেন্ট ব্যাংকার বা স্টক ব্রোকার নয়)। এখানে প্রদর্শিত সকল ইন্ডিকেটর, ML মডেল স্কোর এবং R1/S1 লেভেল পাবলিক DSE/CSE মার্কেট ডেটা থেকে স্বয়ংক্রিয় গাণিতিক সূত্রে হিসাব করা—এগুলো বিনিয়োগ পরামর্শ বা মুনাফার গ্যারান্টি নয়। আপনার বিনিয়োগ সিদ্ধান্ত ও আর্থিক ঝুঁকি সম্পূর্ণভাবে আপনার নিজস্ব।';
 
 export function SelfRiskDisclaimerBanner({ className = '' }: SelfRiskDisclaimerBannerProps) {
   return (
@@ -18,15 +18,15 @@ export function SelfRiskDisclaimerBanner({ className = '' }: SelfRiskDisclaimerB
       <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
       <div className="min-w-0 space-y-1">
         <p className="font-medium break-words">
-          <strong className="font-bold">⚠️ রিয়েল-টাইম মার্কেট সিগন্যাল ও নিজস্ব ঝুঁকি সতর্কতা (Self-Risk):</strong>{' '}
-          MukiSoft Stock AI একটি রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ প্ল্যাটফর্ম (কোনো BSEC-নিবন্ধিত ব্রোকারেজ হাউজ বা আর্থিক উপদেষ্টা নয়)। এখানে প্রদর্শিত সকল স্কোর, টার্গেট ও স্টপ-লস লাইভ ডেটা ও অ্যালগরিদম-ভিত্তিক প্রযুক্তিগত সিগন্যাল—চূড়ান্ত ট্রেডিং সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণভাবে আপনার নিজের।{' '}
+          <strong className="font-bold">⚠️ শিক্ষামূলক ও নিজস্ব ঝুঁকি সতর্কতা (Research Only):</strong>{' '}
+          MukiSoft Stock AI একটি শিক্ষামূলক ও কোয়ান্টিটেটিভ রিসার্চ/টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স সফটওয়্যার—এটি কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা, মার্চেন্ট ব্যাংকার বা স্টক ব্রোকার নয়। এখানে প্রদর্শিত সকল ইন্ডিকেটর, ML মডেল স্কোর ও R1/S1 লেভেল পাবলিক DSE/CSE ডেটা থেকে স্বয়ংক্রিয় গাণিতিক আউটপুট—বিনিয়োগ পরামর্শ বা শেয়ার কেনার টিপস নয়; চূড়ান্ত সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণভাবে আপনার নিজের।{' '}
           <Link
             to="/risk-disclosure"
             target="_blank"
             rel="noopener noreferrer"
             className="export-hide text-blue-800 hover:text-blue-900 underline underline-offset-2 font-semibold whitespace-nowrap"
           >
-            বিনিয়োগ ঝুঁকি ও নীতিমালা পড়ুন →
+            শর্তাবলি ও ঝুঁকি নীতিমালা পড়ুন →
           </Link>
         </p>
       </div>

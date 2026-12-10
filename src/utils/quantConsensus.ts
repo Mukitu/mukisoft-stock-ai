@@ -10,7 +10,7 @@ import type {
 } from '../types/market';
 
 export const STRONG_BUY_BADGE_BN =
-  'AI টেকনিক্যাল সিগন্যাল: Strong Bullish Setup';
+  'কোয়ান্টিটেটিভ স্কোর: Strong Bullish Momentum';
 export const MIN_STRONG_BUY_VOTES = 14;
 
 const BANGLA_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
@@ -20,7 +20,7 @@ export function toBanglaDigits(value: number | string): string {
 }
 
 export function formatStrongBuyConsensusLine(bullVotes: number): string {
-  return `২০টি সূচকের মধ্যে ${toBanglaDigits(bullVotes)}টি ইতিবাচক সংকেত`;
+  return `২০টি টেকনিক্যাল সূচকের মধ্যে ${toBanglaDigits(bullVotes)}টি পজিটিভ (বুলিশ) অবস্থানে`;
 }
 
 export interface StructuredBanglaReport {
@@ -198,10 +198,10 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
       actionType === 'BUY'
         ? STRONG_BUY_BADGE_BN
         : actionType === 'SELL'
-          ? 'AI টেকনিক্যাল সিগন্যাল: High Risk / Bearish Pressure'
+          ? 'টেকনিক্যাল বিশ্লেষণ: Bearish Momentum (বেয়ারিশ প্রবণতা)'
           : actionType === 'SIDEWAYS'
-            ? 'AI টেকনিক্যাল সিগন্যাল: Sideways Consolidation'
-            : 'AI টেকনিক্যাল সিগন্যাল: Neutral / Hold Zone';
+            ? 'টেকনিক্যাল বিশ্লেষণ: Sideways Consolidation'
+            : 'টেকনিক্যাল বিশ্লেষণ: Neutral / Mixed Momentum';
 
     return {
       symbol,
@@ -211,7 +211,7 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
       signal: signalLabel,
       signal_code: signalCode,
       action_type: actionType,
-      ml_signal: raw.ml_signal || (signalCode === 2 ? 'Strong Buy' : signalCode === 0 ? 'High Risk / Sell' : 'Hold / Wait'),
+      ml_signal: raw.ml_signal || (signalCode === 2 ? 'Strong Bullish Momentum' : signalCode === 0 ? 'Bearish Momentum' : 'Neutral Momentum'),
       ml_signal_code: (raw.ml_signal_code ?? raw.signal_code ?? 1) as 0 | 1 | 2,
       confidence: Number((raw.confidence ?? 0).toFixed(2)),
       rsi: Number((raw.rsi ?? raw.indicators.rsi14).toFixed(2)),
@@ -313,20 +313,20 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
   cast('CCI-20', cci >= -20 && cci <= 160, 'CCI ইন্ডিকেটর বুলিশ', 'CCI ইন্ডিকেটর নেগেটিভ');
   cast('Support-1', effectivePrice >= s1 * 1.01, 'সাপোর্ট-১ এর উপরে সুরক্ষিত', 'সাপোর্ট ভাঙার ঝুঁকি');
   cast('Resistance Room', effectivePrice <= r1 * 0.992, 'রেজিস্ট্যান্স ব্রেকআউট জায়গা আছে', 'রেজিস্ট্যান্সের একদম কাছে');
-  cast('XGBoost Signal', mlSignalCode === 2, 'XGBoost ML: Strong Bullish', 'XGBoost ML: Neutral/Caution');
-  cast('ML Risk Filter', mlSignalCode !== 0, 'ML রিস্ক ফিল্টার পাস', 'ML হাই-রিস্ক সতর্কতা');
+  cast('XGBoost Signal', mlSignalCode === 2, 'XGBoost মডেল: Bullish Score', 'XGBoost মডেল: Neutral/Caution');
+  cast('ML Risk Filter', mlSignalCode !== 0, 'ML ভোল্যাটিলিটি ফিল্টার: Normal', 'ML ভোল্যাটিলিটি ফিল্টার: Elevated Risk');
 
   const bullVotes = votes.filter((v) => v.bullish).length;
   const bearVotes = votes.length - bullVotes;
 
   let actionType: ActionType = 'HOLD';
   let signalCode: 0 | 1 | 2 = 1;
-  let badgeText = 'AI টেকনিক্যাল সিগন্যাল: Neutral / Hold Zone';
+  let badgeText = 'টেকনিক্যাল বিশ্লেষণ: Neutral / Mixed Momentum';
 
   if (isSideways) {
     actionType = 'SIDEWAYS';
     signalCode = 1;
-    badgeText = 'AI টেকনিক্যাল সিগন্যাল: Sideways Consolidation';
+    badgeText = 'টেকনিক্যাল বিশ্লেষণ: Sideways Consolidation';
   } else if (mlSignalCode === 2 && bullVotes >= MIN_STRONG_BUY_VOTES) {
     actionType = 'BUY';
     signalCode = 2;
@@ -334,7 +334,7 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
   } else if (mlSignalCode === 0 || bearVotes >= 12) {
     actionType = 'SELL';
     signalCode = 0;
-    badgeText = 'AI টেকনিক্যাল সিগন্যাল: High Risk / Bearish Pressure';
+    badgeText = 'টেকনিক্যাল বিশ্লেষণ: Bearish Momentum (বেয়ারিশ প্রবণতা)';
   }
 
   const targetPrice = Number((raw.target_price && raw.target_price > effectivePrice ? raw.target_price : r1).toFixed(2));
@@ -378,7 +378,7 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
     signal: badgeText,
     signal_code: signalCode,
     action_type: actionType,
-    ml_signal: mlSignalCode === 2 ? 'Strong Buy' : mlSignalCode === 0 ? 'High Risk / Sell' : 'Hold / Wait',
+    ml_signal: mlSignalCode === 2 ? 'Strong Bullish Momentum' : mlSignalCode === 0 ? 'Bearish Momentum' : 'Neutral Momentum',
     ml_signal_code: mlSignalCode,
     confidence: Number((raw.confidence ?? 0).toFixed(2)),
     rsi: indicators.rsi14,
@@ -417,26 +417,26 @@ export function buildStructuredBanglaReport(analysis: StockAnalysis): Structured
   const recentLow = last5.length ? Math.min(...last5.map((d) => d.low), price) : price;
   const prevOpen = last5.length >= 2 ? last5[last5.length - 2].close : price;
 
-  let decisionTitle = 'AI টেকনিক্যাল সিগন্যাল: Neutral / Hold Zone';
-  let consensusVerdictLine = `২০টি সূচকের মধ্যে ${toBanglaDigits(bullCount)}টি ইতিবাচক ও ${toBanglaDigits(bearCount)}টি সতর্কতামূলক সংকেত`;
-  let decisionSummary = `${symbol} (${exchange}) শেয়ারটির ঐতিহাসিক ডেটা বিশ্লেষণে ২০টি সূচকের মধ্যে ${toBanglaDigits(bullCount)}টি ইতিবাচক এবং ${toBanglaDigits(bearCount)}টি সতর্কতামূলক অবস্থানে দেখা যাচ্ছে। সূচকসমূহ বর্তমানে মিশ্র/নিরপেক্ষ প্রবণতা নির্দেশ করছে।`;
-  let actionNote = `গাণিতিক মডেল অনুযায়ী নিচের সাপোর্ট রেফারেন্স ৳${s1.toFixed(2)} এবং উপরের রেজিস্ট্যান্স রেফারেন্স ৳${r1.toFixed(2)} গুরুত্বপূর্ণ টেকনিক্যাল সীমা হিসেবে চিহ্নিত হয়েছে।`;
+  let decisionTitle = 'টেকনিক্যাল বিশ্লেষণ: Neutral / Mixed Momentum';
+  let consensusVerdictLine = `২০টি টেকনিক্যাল সূচকের মধ্যে ${toBanglaDigits(bullCount)}টি বুলিশ ও ${toBanglaDigits(bearCount)}টি বেয়ারিশ/সতর্ক অবস্থানে`;
+  let decisionSummary = `${symbol} (${exchange}) শেয়ারটির পাবলিক ঐতিহাসিক ডেটা বিশ্লেষণে ২০টি সূচকের মধ্যে ${toBanglaDigits(bullCount)}টি পজিটিভ এবং ${toBanglaDigits(bearCount)}টি সতর্কতামূলক অবস্থানে রয়েছে। সূচকসমূহে বর্তমানে মিশ্র/নিরপেক্ষ প্রবণতা দেখা যাচ্ছে (কেবল শিক্ষামূলক ও রিসার্চ পর্যবেক্ষণ)।`;
+  let actionNote = `গাণিতিক সূত্র অনুযায়ী টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1) ৳${s1.toFixed(2)} এবং মডেল রেফারেন্স রেজিস্ট্যান্স (R1) ৳${r1.toFixed(2)} হিসেবে পরিমাপ করা হয়েছে।`;
 
   if (analysis.action_type === 'BUY') {
     decisionTitle = STRONG_BUY_BADGE_BN;
     consensusVerdictLine = formatStrongBuyConsensusLine(bullCount);
-    decisionSummary = `গাণিতিক ও কোয়ান্টিটেটিভ বিশ্লেষণে ${symbol} (${exchange}) শেয়ারটিতে ${consensusVerdictLine} (মডেল কনফিডেন্স ${confidence.toFixed(1)}%)। ঐতিহাসিক প্রাইস ট্রেন্ড ও মোমেন্টাম সূচকসমূহ ঊর্ধ্বমুখী প্রবণতা প্রদর্শন করছে।`;
-    actionNote = `লাইভ প্রাইস অ্যাকশন ও ভোলাটিলিটি মডেল অনুযায়ী বর্তমান দর ৳${price.toFixed(2)}-এর বিপরীতে রেজিস্ট্যান্স টার্গেট লেভেল-১ ৳${r1.toFixed(2)} (+${gainPct}%) এবং লেভেল-২ ৳${r2.toFixed(2)} হিসাবে গণনা করা হয়েছে (রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ)।`;
+    decisionSummary = `স্বয়ংক্রিয় কোয়ান্টিটেটিভ বিশ্লেষণে ${symbol} (${exchange}) শেয়ারটিতে ${consensusVerdictLine} (মডেল স্কোর ${confidence.toFixed(1)}%)। ঐতিহাসিক প্রাইস ট্রেন্ড ও মোমেন্টাম সূচকসমূহ ঊর্ধ্বমুখী অবস্থান প্রদর্শন করছে।`;
+    actionNote = `ঐতিহাসিক প্রাইস অ্যাকশন ও ATR ভোলাটিলিটি সূত্র অনুযায়ী বর্তমান দর ৳${price.toFixed(2)}-এর বিপরীতে মডেল রেফারেন্স রেজিস্ট্যান্স (R1) ৳${r1.toFixed(2)} (+${gainPct}%) এবং R2 ৳${r2.toFixed(2)} হিসাব করা হয়েছে (শিক্ষামূলক ও নিজস্ব রিসার্চের স্বয়ংক্রিয় গণনা)।`;
   } else if (analysis.action_type === 'SELL') {
-    decisionTitle = 'AI টেকনিক্যাল সিগন্যাল: High Risk / Bearish Pressure';
-    consensusVerdictLine = `২০টি সূচকের মধ্যে ${toBanglaDigits(bearCount)}টি নেতিবাচক টেকনিক্যাল সংকেত`;
-    decisionSummary = `টেকনিক্যাল বিশ্লেষণে দেখা যাচ্ছে ${symbol} (${exchange}) শেয়ারটির ২০টি সূচকের মধ্যে ${toBanglaDigits(bearCount)}টি নেতিবাচক প্রবণতা দেখাচ্ছে। ঐতিহাসিক রেজিস্ট্যান্স জোনে নিম্নমুখী চাপ লক্ষণীয়।`;
-    actionNote = `মডেল অনুযায়ী বর্তমান দর ৳${price.toFixed(2)}-এর নিচে সাপোর্ট রেফারেন্স লেভেল-১ ৳${s1.toFixed(2)} (-${riskPct}%) গুরুত্বপূর্ণ পর্যবেক্ষণ সীমা হিসেবে চিহ্নিত।`;
+    decisionTitle = 'টেকনিক্যাল বিশ্লেষণ: Bearish Momentum (বেয়ারিশ প্রবণতা)';
+    consensusVerdictLine = `২০টি সূচকের মধ্যে ${toBanglaDigits(bearCount)}টি বেয়ারিশ/দুর্বল অবস্থানে`;
+    decisionSummary = `স্বয়ংক্রিয় টেকনিক্যাল বিশ্লেষণে দেখা যাচ্ছে ${symbol} (${exchange}) শেয়ারটির ২০টি সূচকের মধ্যে ${toBanglaDigits(bearCount)}টি দুর্বল বা বেয়ারিশ প্রবণতা প্রদর্শন করছে।`;
+    actionNote = `মডেল অনুযায়ী বর্তমান দর ৳${price.toFixed(2)}-এর নিচে টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1) ৳${s1.toFixed(2)} (-${riskPct}%) হিসেবে পরিমাপ করা হয়েছে।`;
   } else if (analysis.action_type === 'SIDEWAYS') {
-    decisionTitle = 'AI টেকনিক্যাল সিগন্যাল: Sideways Consolidation';
+    decisionTitle = 'টেকনিক্যাল বিশ্লেষণ: Sideways Consolidation';
     consensusVerdictLine = `সংকীর্ণ সাইডওয়ে রেঞ্জ (${rangePct.toFixed(1)}%)`;
     decisionSummary = `${symbol} (${exchange}) শেয়ারটি বর্তমানে একটি সংকীর্ণ সাইডওয়ে সীমায় অবস্থান করছে (২০-দিনের ওঠানামা মাত্র ${rangePct.toFixed(1)}%)। স্পষ্ট দিকনির্দেশক মোমেন্টাম এখনো তৈরি হয়নি।`;
-    actionNote = `টেকনিক্যাল চার্ট অনুযায়ী ৳${s1.toFixed(2)} সাপোর্ট ও ৳${r1.toFixed(2)} রেজিস্ট্যান্স রেফারেন্স সীমার মধ্যে কনসোলিডেশন পর্যবেক্ষণ করা যাচ্ছে।`;
+    actionNote = `টেকনিক্যাল চার্ট অনুযায়ী ৳${s1.toFixed(2)} টেকনিক্যাল সাপোর্ট (S1) ও ৳${r1.toFixed(2)} মডেল রেফারেন্স রেজিস্ট্যান্স (R1) সীমার মধ্যে কনসোলিডেশন পর্যবেক্ষণ করা যাচ্ছে।`;
   }
 
   const trendNote =
@@ -465,7 +465,7 @@ export function buildStructuredBanglaReport(analysis: StockAnalysis): Structured
     momentumNote,
     supportResistanceNote: `গাণিতিক সাপোর্ট-১: ৳${s1.toFixed(2)} (সাপোর্ট-২: ৳${s2.toFixed(2)}) · রেজিস্ট্যান্স-১: ৳${r1.toFixed(2)} (রেজিস্ট্যান্স-২: ৳${r2.toFixed(2)})।`,
     recentRangeNote: `বর্তমান বাজার দর ৳${price.toFixed(2)} (পূর্ববর্তী ক্লোজ ৳${prevOpen.toFixed(2)}, সাম্প্রতিক ৫-সেশন সীমা ৳${recentLow.toFixed(2)} – ৳${recentHigh.toFixed(2)})।`,
-    actionNote: `${actionNote} মডেল-গণনাকৃত ঝুঁকি রেফারেন্স (স্টপ-লস সীমা): ৳${s1.toFixed(2)} (নিজ দায়িত্বে যাচাইযোগ্য)।`,
+    actionNote: `${actionNote} টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1): ৳${s1.toFixed(2)} (কেবল শিক্ষামূলক ও রিসার্চ রেফারেন্স; বিনিয়োগ পরামর্শ নয়)।`,
     extraObservation: isGeneric ? null : rawExtra,
   };
 }
@@ -510,8 +510,8 @@ function buildSyncedVoteLabel(name: string, bullish: boolean, analysis: StockAna
     'CCI-20': ['CCI ইন্ডিকেটর বুলিশ', 'CCI ইন্ডিকেটর নেগেটিভ'],
     'Support-1': ['সাপোর্ট-১ এর উপরে সুরক্ষিত', 'সাপোর্ট ভাঙার ঝুঁকি'],
     'Resistance Room': ['রেজিস্ট্যান্স ব্রেকআউট জায়গা আছে', 'রেজিস্ট্যান্সের একদম কাছে'],
-    'XGBoost Signal': ['XGBoost ML: Strong Buy', 'XGBoost ML: সতর্ক/হোল্ড'],
-    'ML Risk Filter': ['ML রিস্ক ফিল্টার পাস', 'ML হাই-রিস্ক সতর্কতা'],
+    'XGBoost Signal': ['XGBoost মডেল: Bullish Score', 'XGBoost মডেল: Neutral/Caution'],
+    'ML Risk Filter': ['ML ভোল্যাটিলিটি ফিল্টার: Normal', 'ML ভোল্যাটিলিটি ফিল্টার: Elevated Risk'],
   };
   const pair = labels[name];
   if (!pair) return bullish ? `${name} বুলিশ` : `${name} দুর্বল`;
@@ -597,9 +597,9 @@ export function synchronizeAnalysisWithDailyPick(
 
   const syncedSummaryBn =
     `বর্তমানে ${analysis.symbol} (${analysis.exchange}) শেয়ারটির সর্বশেষ ক্লোজিং দর ৳${price.toFixed(2)} (${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%) এবং ২০টি টেকনিক্যাল সূচকের মধ্যে ` +
-    `${finalBull}টি ইতিবাচক ও ${finalBear}টি সতর্কতামূলক সংকেত দিচ্ছে (XGBoost কনফিডেন্স ${confidence.toFixed(1)}%)। ` +
+    `${finalBull}টি পজিটিভ ও ${finalBear}টি সতর্ক অবস্থানে রয়েছে (XGBoost মডেল স্কোর ${confidence.toFixed(1)}%)। ` +
     `RSI(14) মান ${rsi.toFixed(1)}, ভলিউম রেশিও ${volRatio.toFixed(2)}x; ${trendNote} এবং ${momentumNote}। ` +
-    `গাণিতিক রেফারেন্স রেজিস্ট্যান্স ৳${targetPrice.toFixed(2)} এবং সাপোর্ট / ঝুঁকি রেফারেন্স ৳${stopLoss.toFixed(2)}।`;
+    `মডেল রেফারেন্স রেজিস্ট্যান্স (R1) ৳${targetPrice.toFixed(2)} এবং টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1) ৳${stopLoss.toFixed(2)}—যা কেবল শিক্ষামূলক ও রিসার্চ রেফারেন্স।`;
 
   return {
     ...analysis,
@@ -608,7 +608,7 @@ export function synchronizeAnalysisWithDailyPick(
     signal: STRONG_BUY_BADGE_BN,
     signal_code: 2,
     action_type: 'BUY',
-    ml_signal: 'Strong Buy',
+    ml_signal: 'Strong Bullish Momentum',
     ml_signal_code: 2,
     confidence,
     rsi,

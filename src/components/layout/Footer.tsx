@@ -32,7 +32,7 @@ export function Footer() {
               যোগাযোগ
             </Link>
             <Link to="/risk-disclosure" className="text-blue-700 hover:underline font-semibold">
-              বিনিয়োগ ঝুঁকি ও নীতিমালা
+              শর্তাবলি ও ঝুঁকি নীতিমালা
             </Link>
             <a
               href={WHATSAPP_COMMUNITY_URL}
@@ -46,7 +46,7 @@ export function Footer() {
             </a>
           </div>
           <p className="text-[11px] text-slate-400">
-            সতর্কীকরণ (Self-Risk): MukiSoft Stock AI কোনো BSEC-নিবন্ধিত ব্রোকারেজ হাউজ বা আর্থিক উপদেষ্টা নয়; এটি একটি রিয়েল-টাইম AI মার্কেট সিগন্যাল ও প্রযুক্তিগত বিশ্লেষণ প্ল্যাটফর্ম।
+            সতর্কীকরণ (Educational &amp; Research Tool Only): MukiSoft Technology কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা, মার্চেন্ট ব্যাংকার বা স্টক ব্রোকার নয়; MukiSoft Stock AI কেবল শিক্ষামূলক ও নিজস্ব গবেষণার জন্য কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স সফটওয়্যার—কোনো বিনিয়োগ পরামর্শ বা শেয়ার কেনাবেচার টিপস নয়।
           </p>
         </div>
       </div>

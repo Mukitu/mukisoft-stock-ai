@@ -65,7 +65,7 @@ export function FreeQuotaPaywallModal({
                 id="free-quota-paywall-title"
                 className="text-lg sm:text-xl font-extrabold tracking-tight text-white leading-snug"
               >
-                আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে!
+                আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে!
               </h2>
             </div>
 
@@ -90,17 +90,23 @@ export function FreeQuotaPaywallModal({
 
         {/* Scrollable Body with Subtitle & Embedded 2-Step Robi & Cirkle OTP Form */}
         <div className="p-4 sm:p-6 space-y-4 overflow-y-auto min-w-0">
-          <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
-            অপেক্ষা না করে এখনই আনলিমিটেড DSE ও CSE স্টক AI টেকনিক্যাল বিশ্লেষণ ও{' '}
-            {totalSignalsCount && totalSignalsCount > 0
-              ? `আজকের ${toBanglaDigits(totalSignalsCount)}টি হাই-অ্যাকুরেসি Strong Bullish Setup`
-              : 'আজকের সকল হাই-অ্যাকুরেসি Strong Bullish Setup'}{' '}
-            পর্যবেক্ষণ পেতে সাবস্ক্রাইব করুন —{' '}
-            <strong className="text-slate-900">
-              মাত্র ২.৭৮ টাকা /দিন (ভ্যাট + এসডি + এসসি সহ)
-            </strong>
-            ।
-          </p>
+          <div className="space-y-2">
+            <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
+              অপেক্ষা না করে এখনই আনলিমিটেড কোয়ান্টিটেটিভ স্ক্রিনার স্ক্যান, মাল্টি-ইন্ডিকেটর টেকনিক্যাল ড্যাশবোর্ড
+              {totalSignalsCount && totalSignalsCount > 0
+                ? ` (${toBanglaDigits(totalSignalsCount)}টি স্ক্রিনার ম্যাচ সহ)`
+                : ''}{' '}
+              ও ডাউনলোডযোগ্য PDF/PNG রিসার্চ রিপোর্ট আনলক করুন —{' '}
+              <strong className="text-slate-900">
+                মাত্র ২.৭৮ টাকা /দিন (ভ্যাট + এসডি + এসসি সহ)
+              </strong>
+              ।
+            </p>
+            <div className="rounded-lg bg-blue-50/80 border border-blue-200/80 px-3 py-2 text-[11px] text-slate-700 leading-relaxed">
+              <strong className="text-slate-900">সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee):</strong>{' '}
+              এই ফি কেবল সফটওয়্যার টুল ব্যবহারের জন্য—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়। নিচের বাধ্যতামূলক সম্মতি বক্সে টিক দিয়ে Robi &amp; Cirkle OTP সাবস্ক্রিপশন নিশ্চিত করুন।
+            </div>
+          </div>
 
           <BdappsSubscriptionCard
             embeddedInModal={true}

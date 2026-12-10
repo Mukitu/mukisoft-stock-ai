@@ -21,7 +21,7 @@ export function BanglaReportCard({
     <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 export-nowrap">
         <div>
-          <div className="text-xs font-semibold text-blue-700">MukiSoft AI ২০-ইন্ডিকেটর কনসেনসাস রিপোর্ট</div>
+          <div className="text-xs font-semibold text-blue-700">MukiSoft AI ২০-ইন্ডিকেটর টেকনিক্যাল রিসার্চ সারাংশ</div>
           <h2 className="text-lg font-bold text-slate-900 mt-0.5">{report.decisionTitle}</h2>
           <p
             className={`text-xs font-semibold mt-1 ${
@@ -36,7 +36,7 @@ export function BanglaReportCard({
           </p>
         </div>
         <div className="text-xs text-slate-500 font-mono-num shrink-0">
-          {analysis.bull_votes}/{analysis.total_votes} বুলিশ · {analysis.bear_votes}/{analysis.total_votes} সতর্ক
+          {analysis.bull_votes}/{analysis.total_votes} পজিটিভ · {analysis.bear_votes}/{analysis.total_votes} সতর্ক
         </div>
       </div>
 
@@ -48,7 +48,7 @@ export function BanglaReportCard({
           {report.momentumNote}
         </li>
         <li>
-          <strong className="text-slate-900">গুরুত্বপূর্ণ সাপোর্ট ও রেজিস্ট্যান্স:</strong>{' '}
+          <strong className="text-slate-900">গাণিতিক সাপোর্ট ও রেজিস্ট্যান্স:</strong>{' '}
           <span className="font-mono-num">{report.supportResistanceNote}</span>
         </li>
         <li>
@@ -56,13 +56,13 @@ export function BanglaReportCard({
           <span className="font-mono-num">{report.recentRangeNote}</span>
         </li>
         <li>
-          <strong className="text-slate-900">গাণিতিক পর্যবেক্ষণ ও ঝুঁকি রেফারেন্স:</strong> {report.actionNote}
+          <strong className="text-slate-900">গাণিতিক লেভেল ও রিসার্চ রেফারেন্স:</strong> {report.actionNote}
         </li>
       </ul>
 
       {report.extraObservation && (
         <div className="pt-4 border-t border-slate-100 text-sm text-slate-700 leading-relaxed">
-          <div className="text-xs font-semibold text-slate-500 mb-1">বিশেষ বাজার পর্যবেক্ষণ</div>
+          <div className="text-xs font-semibold text-slate-500 mb-1">স্বয়ংক্রিয় টেকনিক্যাল পর্যবেক্ষণ</div>
           <p>{report.extraObservation}</p>
         </div>
       )}
@@ -75,7 +75,7 @@ export function BanglaReportCard({
           aria-expanded={isVotesExpanded}
           className="inline-flex items-center gap-2 text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
         >
-          <span>২০টি টেকনিক্যাল ইন্ডিকেটর ও XGBoost ভোটের বিস্তারিত তালিকা</span>
+          <span>২০টি টেকনিক্যাল ইন্ডিকেটর ও গাণিতিক মডেলের বিস্তারিত সারণি</span>
           {isVotesExpanded ? (
             <ChevronUp className="w-4 h-4 export-hide" aria-hidden="true" />
           ) : (
@@ -96,7 +96,7 @@ export function BanglaReportCard({
                     v.bullish ? 'text-emerald-700' : 'text-rose-700'
                   }`}
                 >
-                  {v.bullish ? 'বুলিশ' : 'দুর্বল'}
+                  {v.bullish ? 'পজিটিভ' : 'সতর্ক'}
                 </span>
               </div>
             ))}

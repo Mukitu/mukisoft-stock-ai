@@ -38,7 +38,7 @@ export function FreeQuotaBanner({
       >
         <Clock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5 sm:mt-0" />
         <span className="min-w-0 break-words">
-          🎁 ফ্রি ট্রায়াল: আজকের ২টি ফ্রি বিশ্লেষণের মধ্যে {toBanglaDigits(remaining)}টি বাকি আছে (রিসেট হতে বাকি: {resetDisplayHM})
+          🎁 ফ্রি রিসার্চ ট্রায়াল: আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যানের মধ্যে {toBanglaDigits(remaining)}টি বাকি আছে (রিসেট হতে বাকি: {resetDisplayHM})
         </span>
       </div>
     );
@@ -51,7 +51,7 @@ export function FreeQuotaBanner({
       <div className="flex items-start sm:items-center gap-2 min-w-0">
         <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
         <span className="min-w-0 break-words">
-          ⏳ আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে • পরবর্তী ফ্রি কোটা চালু হতে বাকি: {resetDisplayHMS}
+          ⏳ আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে • পরবর্তী ফ্রি কোটা চালু হতে বাকি: {resetDisplayHMS}
         </span>
       </div>
       <button
@@ -59,7 +59,7 @@ export function FreeQuotaBanner({
         onClick={onOpenPaywall}
         className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap self-start sm:self-center shrink-0 cursor-pointer"
       >
-        আনলিমিটেড আনলক করুন →
+        সফটওয়্যার অ্যাক্সেস আনলক →
       </button>
     </div>
   );
