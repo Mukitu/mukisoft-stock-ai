@@ -3,6 +3,7 @@ import {
   Building2,
   Cpu,
   FileText,
+  KeyRound,
   Lock,
   ShieldAlert,
   ShieldCheck,
@@ -58,18 +59,48 @@ export function RiskDisclosurePage() {
               </h2>
             </div>
             <p className="leading-relaxed">
-              MukiSoft Stock AI হলো একটি স্ব-পরিচালিত (self-directed) কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স সফটওয়্যার। এই টুলটি পাবলিক ঐতিহাসিক OHLCV ডেটার ওপর SMA, EMA, RSI, MACD, Bollinger Bands, ATR-ভিত্তিক R1/S1 লেভেল এবং ১৭-ফিচার গাণিতিক মডেল প্রয়োগ করে চার্ট ও সারাংশ তৈরি করে। এটি কোনো বিনিয়োগ পরামর্শ, পোর্টফোলিও/অ্যাসেট ম্যানেজমেন্ট বা ব্রোকারেজ সেবা নয়। প্ল্যাটফর্মটি কোনো মূল্য-সংবেদনশীল অভ্যন্তরীণ তথ্য (PSI / Insider Information) সংগ্রহ বা সরবরাহ করে না এবং বাজার কারসাজিমূলক (Market Manipulation) যেকোনো কার্যক্রমে এই সফটওয়্যারের আউটপুট ব্যবহার সম্পূর্ণভাবে নিষিদ্ধ।
+              MukiSoft Stock AI হলো একটি স্ব-পরিচালিত (self-directed) কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স সফটওয়্যার। এই টুলটি পাবলিক ঐতিহাসিক OHLCV ডেটার ওপর SMA, EMA, RSI, MACD, Bollinger Bands, ATR-ভিত্তিক R1/S1 লেভেল এবং ১৭-ফিচার গাণিতিক মডেল প্রয়োগ করে চার্ট ও সারাংশ তৈরি করে। এটি BSEC Act, 1993, Securities and Exchange Ordinance, 1969 বা BSEC (Investment Advisor) Rules-এর অধীন কোনো বিনিয়োগ পরামর্শ, পোর্টফোলিও/অ্যাসেট ম্যানেজমেন্ট বা ব্রোকারেজ সেবা নয়। প্ল্যাটফর্মটি কোনো মূল্য-সংবেদনশীল অভ্যন্তরীণ তথ্য (PSI / Insider Information) সংগ্রহ বা সরবরাহ করে না এবং বাজার কারসাজিমূলক বা গুজব-নির্ভর (Market Manipulation / Rumor-Mongering, Sec. 17) যেকোনো কার্যক্রমে এই সফটওয়্যারের আউটপুট ব্যবহার সম্পূর্ণভাবে নিষিদ্ধ।
             </p>
           </section>
 
-          {/* Section 2 */}
+          {/* Section 2: Depositories Act 1999 & CDBL / BO Account Rules */}
+          <section
+            aria-label="BO অ্যাকাউন্ট ও আমানত সংক্রান্ত ঘোষণা"
+            className="p-5 sm:p-6 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2 text-slate-800"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                <KeyRound className="w-4 h-4" />
+              </div>
+              <h2 className="text-base font-bold text-slate-900">
+                ২. BO অ্যাকাউন্ট ও আমানত সংক্রান্ত ঘোষণা (No BO Account Access &amp; No Custody of Funds/Securities)
+              </h2>
+            </div>
+            <p className="leading-relaxed">
+              Depositories Act, 1999 এবং CDBL / BO (Beneficiary Owner) বিধিমালা সম্পূর্ণভাবে অনুসরণ করে{' '}
+              <strong className="text-slate-900">MukiSoft Stock AI ও MukiSoft Technology</strong> স্পষ্টভাবে ঘোষণা করছে যে:
+            </p>
+            <ul className="list-disc pl-5 space-y-1.5 text-xs sm:text-sm text-slate-700">
+              <li>
+                <strong className="text-slate-900">কোনো BO / CDBL / ব্রোকারেজ অ্যাক্সেস নেই:</strong> আমরা কখনোই কোনো ব্যবহারকারীর BO (Beneficiary Owner) অ্যাকাউন্ট নম্বর, CDBL ক্রেডেনশিয়াল বা ব্রোকারেজ হাউজের ট্রেডিং পাসওয়ার্ড/পিন চাই না, সংরক্ষণ করি না, লিংক করি না বা পরিচালনা করি না।
+              </li>
+              <li>
+                <strong className="text-slate-900">কোনো ট্রেড এক্সিকিউশন বা তহবিল/সিকিউরিটিজ ধারণ নয়:</strong> এই প্ল্যাটফর্মের মাধ্যমে কোনো শেয়ার ক্রয়-বিক্রয় অর্ডার সম্পন্ন করা হয় না এবং আমরা কখনোই ব্যবহারকারীর কোনো নগদ বিনিয়োগ মূলধন (investor capital), আমানত (deposit) বা সিকিউরিটিজ ধারণ/সংরক্ষণ (custody) করি না।
+              </li>
+              <li>
+                <strong className="text-slate-900">নিরাপত্তা সতর্কতা:</strong> অনুগ্রহ করে ওয়েবসাইটের কোনো ফর্ম, ডকুমেন্ট OCR আপলোড বা কমিউনিটি চ্যানেলে কখনোই আপনার BO অ্যাকাউন্ট নম্বর, CDBL/ব্রোকারেজ পাসওয়ার্ড, NID বা ব্যাংক তথ্য শেয়ার করবেন না।
+              </li>
+            </ul>
+          </section>
+
+          {/* Section 3 */}
           <section className="p-5 sm:p-6 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
                 <ShieldAlert className="w-4 h-4" />
               </div>
               <h2 className="text-base font-bold text-slate-900">
-                ২. পুঁজিবাজারের ঝুঁকি, মুনাফার নিশ্চয়তা না থাকা ও ব্যবহারকারীর একক দায়ভার
+                ৩. পুঁজিবাজারের ঝুঁকি, মুনাফার নিশ্চয়তা না থাকা ও ব্যবহারকারীর একক দায়ভার
               </h2>
             </div>
             <p className="leading-relaxed">
@@ -77,19 +108,19 @@ export function RiskDisclosurePage() {
             </p>
           </section>
 
-          {/* Section 3 */}
+          {/* Section 4 */}
           <section className="p-5 sm:p-6 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
                 <ShieldCheck className="w-4 h-4" />
               </div>
               <h2 className="text-base font-bold text-slate-900">
-                ৩. সফটওয়্যার সাবস্ক্রিপশন ফি, বাতিলকরণ ও রিফান্ড নীতিমালা (SaaS Access Fee)
+                ৪. সফটওয়্যার সাবস্ক্রিপশন ফি, BDT পেমেন্ট, বাতিলকরণ ও রিফান্ড নীতিমালা (SaaS Access Fee)
               </h2>
             </div>
             <p className="leading-relaxed">
-              BDApps (Robi &amp; Cirkle) সাবস্ক্রিপশন গ্রহণের পূর্বে প্রতিটি ব্যবহারকারীকে বাধ্যতামূলকভাবে &lsquo;I Agree&rsquo; সম্মতি প্রদান করতে হয়। নির্ধারিত দৈনিক অটো-রিনিউয়াল ফি (২.৭৮ টাকা/দিন ভ্যাট+এসডি+এসসি সহ) শুধুমাত্র একটি{' '}
-              <strong className="text-slate-900">সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee)</strong>, যা আনলিমিটেড কোয়ান্টিটেটিভ স্ক্রিনার স্ক্যান, মাল্টি-ইন্ডিকেটর টেকনিক্যাল ড্যাশবোর্ড এবং ডাউনলোডযোগ্য PDF/PNG রিসার্চ রিপোর্ট আনলক করার জন্য প্রযোজ্য—কখনোই আর্থিক পরামর্শ বা নিশ্চিত মুনাফার ফি নয়।{' '}
+              BDApps (Robi &amp; Cirkle) সাবস্ক্রিপশন গ্রহণের পূর্বে প্রতিটি ব্যবহারকারীকে বাধ্যতামূলকভাবে &lsquo;I Agree&rsquo; সম্মতি প্রদান করতে হয়। নির্ধারিত দৈনিক অটো-রিনিউয়াল ফি (২.৭৮ টাকা/দিন ভ্যাট+এসডি+এসসি সহ) শুধুমাত্র অনুমোদিত দেশীয় টেলিকম বিলিং চ্যানেলের মাধ্যমে <strong className="text-slate-900">বাংলাদেশি টাকায় (BDT)</strong> আদায়কৃত একটি{' '}
+              <strong className="text-slate-900">সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee)</strong>, যা আনলিমিটেড কোয়ান্টিটেটিভ স্ক্রিনার স্ক্যান, মাল্টি-ইন্ডিকেটর টেকনিক্যাল ড্যাশবোর্ড এবং ডাউনলোডযোগ্য PDF/PNG রিসার্চ রিপোর্ট আনলক করার জন্য প্রযোজ্য—কখনোই আর্থিক পরামর্শ, নিশ্চিত মুনাফা, আমানত সংগ্রহ বা যৌথ বিনিয়োগ (pooled investment) স্কিম নয়। প্ল্যাটফর্মে কোনো বৈদেশিক মুদ্রা (FX) লেনদেন বা আন্তঃসীমান্ত অর্থ স্থানান্তর পরিচালিত হয় না।{' '}
               <strong className="text-slate-900">
                 আমরা কোনো বিনিয়োগ পরামর্শ, পোর্টফোলিও ম্যানেজমেন্ট বা শেয়ার কেনাবেচার টিপস বিক্রি করি না; আপনার বিনিয়োগ সিদ্ধান্ত ও আর্থিক ঝুঁকি সম্পূর্ণভাবে আপনার নিজস্ব।
               </strong>
@@ -107,58 +138,76 @@ export function RiskDisclosurePage() {
             </p>
           </section>
 
-          {/* Section 4 */}
+          {/* Section 5 */}
           <section className="p-5 sm:p-6 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-slate-200 text-slate-700 flex items-center justify-center shrink-0">
                 <FileText className="w-4 h-4" />
               </div>
               <h2 className="text-base font-bold text-slate-900">
-                ৪. পাবলিক DSE/CSE ডেটা সূত্র, স্বয়ংক্রিয় রিপোর্ট ও স্বতন্ত্র অবস্থান
+                ৫. পাবলিক DSE/CSE ডেটা সূত্র, স্বয়ংক্রিয় রিপোর্ট ও স্বতন্ত্র অবস্থান
               </h2>
             </div>
             <p className="leading-relaxed">
-              MukiSoft Stock AI হলো MukiSoft Technology-র একটি স্বতন্ত্র সফটওয়্যার টুল—এটি ঢাকা স্টক এক্সচেঞ্জ (DSE) বা চট্টগ্রাম স্টক এক্সচেঞ্জ (CSE)-এর অনুমোদিত, অধিভুক্ত বা অফিশিয়াল ডেটা ভেন্ডর নয়। ডাউনলোডকৃত PNG/PDF রিসার্চ রিপোর্ট, ডকুমেন্ট OCR আউটপুট এবং R1/S1 টেকনিক্যাল লেভেলসমূহ ব্যবহারকারীর প্রদত্ত বা পাবলিকলি প্রাপ্ত ডেটার ওপর ভিত্তি করে স্বয়ংক্রিয়ভাবে তৈরি হয় এবং সময়ের বিলম্ব বা উৎসগত ত্রুটির অধীন হতে পারে। যেকোনো বিনিয়োগ সিদ্ধান্তের পূর্বে অফিশিয়াল DSE (dsebd.org) ও CSE (cse.com.bd) প্রকাশনা এবং প্রয়োজনে BSEC-নিবন্ধিত লাইসেন্সপ্রাপ্ত আর্থিক উপদেষ্টার মাধ্যমে তথ্য যাচাই করে নেওয়ার অনুরোধ করা হলো।
+              MukiSoft Stock AI হলো MukiSoft Technology-র একটি স্বতন্ত্র সফটওয়্যার টুল—এটি ঢাকা স্টক এক্সচেঞ্জ (DSE) বা চট্টগ্রাম স্টক এক্সচেঞ্জ (CSE)-এর অনুমোদিত, অধিভুক্ত বা অফিশিয়াল বাণিজ্যিক ডেটা ভেন্ডর নয়। এই প্ল্যাটফর্ম কেবল ব্যক্তিগত শিক্ষামূলক গবেষণা ও গাণিতিক বিশ্লেষণের উদ্দেশ্যে পাবলিক ডেটা সংক্ষেপে প্রদর্শন করে (কোনো বাণিজ্যিক ডেটা পুনঃবিতরণ সেবা নয়)। ডাউনলোডকৃত PNG/PDF রিসার্চ রিপোর্ট, ডকুমেন্ট OCR আউটপুট এবং R1/S1 টেকনিক্যাল লেভেলসমূহ ব্যবহারকারীর প্রদত্ত বা পাবলিকলি প্রাপ্ত ডেটার ওপর ভিত্তি করে স্বয়ংক্রিয়ভাবে তৈরি হয় এবং নেটওয়ার্ক/উৎসগত বিলম্ব বা ত্রুটির অধীন হতে পারে। যেকোনো বিনিয়োগ সিদ্ধান্তের পূর্বে অফিশিয়াল{' '}
+              <a
+                href="https://www.dsebd.org/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-700 font-semibold hover:underline"
+              >
+                DSE (dsebd.org)
+              </a>{' '}
+              ও{' '}
+              <a
+                href="https://www.cse.com.bd/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-700 font-semibold hover:underline"
+              >
+                CSE (cse.com.bd)
+              </a>{' '}
+              প্রকাশনা এবং প্রয়োজনে BSEC-নিবন্ধিত লাইসেন্সপ্রাপ্ত আর্থিক উপদেষ্টার মাধ্যমে তথ্য যাচাই করে নেওয়ার অনুরোধ করা হলো।
             </p>
           </section>
 
-          {/* Section 5: Privacy & Cyber Security Act 2023 */}
+          {/* Section 6: Privacy & Cyber Security Act 2023 */}
           <section className="p-5 sm:p-6 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
                 <Lock className="w-4 h-4" />
               </div>
               <h2 className="text-base font-bold text-slate-900">
-                ৫. প্রাইভেসি, ডেটা সুরক্ষা ও কুকি নীতিমালা (Privacy &amp; Data Protection)
+                ৬. প্রাইভেসি, ডেটা সুরক্ষা ও কুকি নীতিমালা (Cyber Security Act, 2023 &amp; Privacy)
               </h2>
             </div>
             <p className="leading-relaxed">
-              বাংলাদেশ সংবিধানের ৪৩ অনুচ্ছেদে স্বীকৃত গোপনীয়তার অধিকার এবং প্রযোজ্য সাইবার নিরাপত্তা নীতিমালা অনুসরণ করে আমরা ব্যবহারকারীর ব্যক্তিগত তথ্যের সর্বোচ্চ সুরক্ষা বজায় রাখি:
+              বাংলাদেশ সংবিধানের ৪৩ অনুচ্ছেদে স্বীকৃত গোপনীয়তার অধিকার এবং সাইবার নিরাপত্তা আইন, ২০২৩-এর ডেটা সুরক্ষা নীতিমালা অনুসরণ করে আমরা ব্যবহারকারীর ব্যক্তিগত তথ্যের সর্বোচ্চ সুরক্ষা বজায় রাখি:
             </p>
             <ul className="list-disc pl-5 space-y-1.5 text-xs sm:text-sm text-slate-700">
               <li>
-                <strong className="text-slate-900">মোবাইল নম্বর ও OTP:</strong> আপনার Robi &amp; Cirkle নম্বর কেবল অফিশিয়াল BDApps গেটওয়ের মাধ্যমে সাবস্ক্রিপশন যাচাই, সেশন রক্ষা এবং আনসাবস্ক্রাইব করার জন্য ব্যবহৃত হয়। সার্ভারে একক-সেশন সুরক্ষার জন্য নম্বরের SHA-256 হ্যাশ ব্যবহৃত হয় এবং আপনার নম্বর কখনোই তৃতীয় পক্ষের কাছে বিক্রি বা বিজ্ঞাপনে শেয়ার করা হয় না।
+                <strong className="text-slate-900">মোবাইল নম্বর ও OTP:</strong> আপনার Robi &amp; Cirkle নম্বর কেবল অফিশিয়াল BDApps গেটওয়ের মাধ্যমে সাবস্ক্রিপশন যাচাই, সেশন রক্ষা এবং আনসাবস্ক্রাইব করার জন্য ব্যবহৃত হয়। সার্ভারে একক-সেশন সুরক্ষার জন্য নম্বরের SHA-256 হ্যাশ ব্যবহৃত হয়; সার্ভার লগে কোনো প্লেইনটেক্সট মোবাইল নম্বর বা OTP সংরক্ষণ করা হয় না এবং আপনার নম্বর কখনোই তৃতীয় পক্ষের কাছে বিক্রি বা বিজ্ঞাপনে শেয়ার করা হয় না।
               </li>
               <li>
-                <strong className="text-slate-900">ফ্রি কোটা ও কুকি/লোকাল স্টোরেজ:</strong> প্রতি ২৪ ঘণ্টায় ২টি ফ্রি স্ক্যান কোটা ও লগইন সেশন ধরে রাখতে প্রয়োজনীয় HTTPS কুকি (`SameSite=Lax`) ও সার্ভারে হ্যাশকৃত IP + ব্রাউজার ডিভাইস শনাক্তকারী (`SHA-256`) ব্যবহার করা হয়।
+                <strong className="text-slate-900">ফ্রি কোটা ও কুকি/লোকাল স্টোরেজ:</strong> প্রতি ২৪ ঘণ্টায় ২টি ফ্রি স্ক্যান কোটা ও লগইন সেশন ধরে রাখতে প্রয়োজনীয় ব্রাউজার কুকি (<code className="font-mono-num text-xs bg-slate-200/70 px-1 rounded">SameSite=Lax; Secure</code>, সর্বোচ্চ ৩৬৫ দিন বা আনসাবস্ক্রাইব না করা পর্যন্ত) ও লোকাল স্টোরেজ এবং সার্ভারে হ্যাশকৃত IP + ব্রাউজার ডিভাইস শনাক্তকারী (<code className="font-mono-num text-xs bg-slate-200/70 px-1 rounded">SHA-256</code>) ব্যবহার করা হয়।
               </li>
               <li>
-                <strong className="text-slate-900">ডকুমেন্ট OCR ও ম্যানুয়াল ইনপুট:</strong> আপনার আপলোডকৃত স্ক্রিনশট/PDF কেবল তাৎক্ষণিক বাজার দর বিশ্লেষণের জন্য ইন-মেমোরি প্রসেস করা হয় এবং সার্ভারে স্থায়ীভাবে সংরক্ষণ করা হয় না।
+                <strong className="text-slate-900">ডকুমেন্ট OCR ও ম্যানুয়াল ইনপুট:</strong> আপনার আপলোডকৃত স্ক্রিনশট/PDF কেবল তাৎক্ষণিক বাজার দর নিষ্কাশন ও বিশ্লেষণের জন্য ইন-মেমোরি (এবং ছবি/অসংগঠিত টেক্সট OCR-এর ক্ষেত্রে তাৎক্ষণিক তৃতীয়-পক্ষ AI ইনফারেন্স API-এর মাধ্যমে) প্রসেস করা হয় এবং আমাদের সার্ভারে স্থায়ীভাবে সংরক্ষণ করা হয় না। ব্যক্তিগত NID, ব্যাংক স্টেটমেন্ট বা BO/CDBL নথি আপলোড করা থেকে বিরত থাকুন।
               </li>
               <li>
-                <strong className="text-slate-900">ওয়েব অ্যানালিটিক্স:</strong> সফটওয়্যারের পারফরম্যান্স ও মানোন্নয়নের জন্য বেনামী ট্র্যাফিক অ্যানালিটিক্স (Vercel Analytics ও Microsoft Clarity) ব্যবহৃত হয়; চাইলে ইউআরএল-এ <code className="font-mono-num text-xs bg-slate-200/70 px-1 rounded">?ignore_analytics=true</code> যুক্ত করে অ্যানালিটিক্স নিষ্ক্রিয় করা যাবে।
+                <strong className="text-slate-900">যোগাযোগ ফর্ম ও ওয়েব অ্যানালিটিক্স:</strong> যোগাযোগ ফর্মের তথ্য কেবল সহায়তা ও অভিযোগ নিষ্পত্তির জন্য ব্যবহৃত হয় এবং সার্ভার লগে প্লেইনটেক্সট নাম/ইমেইল সংরক্ষণ করা হয় না। সফটওয়্যারের পারফরম্যান্স ও মানোন্নয়নের জন্য বেনামী ট্র্যাফিক অ্যানালিটিক্স (Vercel Analytics ও Microsoft Clarity) ব্যবহৃত হয়; চাইলে ইউআরএল-এ <code className="font-mono-num text-xs bg-slate-200/70 px-1 rounded">?ignore_analytics=true</code> যুক্ত করে অ্যানালিটিক্স নিষ্ক্রিয় করা যাবে।
               </li>
             </ul>
           </section>
 
-          {/* Section 6: Digital Commerce Guidelines 2021 Merchant Identity & Grievance */}
+          {/* Section 7: Digital Commerce Guidelines 2021 Merchant Identity & Grievance */}
           <section className="p-5 sm:p-6 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
                 <Building2 className="w-4 h-4" />
               </div>
               <h2 className="text-base font-bold text-slate-900">
-                ৬. মার্চেন্ট পরিচয় ও অভিযোগ নিষ্পত্তি (Digital Commerce Guidelines, 2021)
+                ৭. মার্চেন্ট পরিচয় ও অভিযোগ নিষ্পত্তি (Digital Commerce Guidelines, 2021)
               </h2>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs sm:text-sm">

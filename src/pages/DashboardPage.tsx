@@ -399,7 +399,7 @@ export function DashboardPage() {
                   </Link>
                 </div>
                 <p className="text-[11px] text-emerald-950/85 leading-relaxed pt-1 border-t border-emerald-200/70">
-                  সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee): এটি কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়; আপনার বিনিয়োগ সিদ্ধান্ত ও আর্থিক ঝুঁকি সম্পূর্ণভাবে আপনার নিজস্ব।
+                  সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee): এটি কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়; প্ল্যাটফর্মটি কোনো BO অ্যাকাউন্ট, CDBL ক্রেডেনশিয়াল বা আমানত অ্যাক্সেস করে না। আপনার বিনিয়োগ সিদ্ধান্ত ও আর্থিক ঝুঁকি সম্পূর্ণভাবে আপনার নিজস্ব।
                 </p>
               </div>
             </div>
@@ -460,7 +460,7 @@ export function DashboardPage() {
                 </div>
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">
-                    ট্রেডিংভিউ প্রো চার্ট টার্মিনাল
+                    প্রো ক্যান্ডেলস্টিক চার্ট টার্মিনাল
                   </h2>
                   <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
                     ইন্টারেক্টিভ ক্যান্ডেলস্টিক, ভলিউম, SMA(20), EMA(20), বলিঞ্জার ব্যান্ড ও সিঙ্কড RSI(14) সাব-চার্ট এক স্ক্রিনে বিশ্লেষণ করুন।

@@ -476,6 +476,11 @@ def _subscriber_key(normalized_mobile: str) -> str:
     return hashlib.sha256(normalized_mobile.encode("utf-8")).hexdigest()
 
 
+def _redact_sensitive_text(raw: str) -> str:
+    """Masks any BD mobile/subscriberId patterns before writing upstream error snippets to logs."""
+    return re.sub(r"(?:tel:)?(?:\+?88)?0?1[3-9]\d{8}", "[REDACTED_MSISDN]", raw or "")
+
+
 def _load_session_store_unlocked() -> dict[str, dict[str, Any]]:
     store: dict[str, dict[str, Any]] = {}
     if SUBSCRIBER_SESSIONS_FILE.exists():
@@ -678,7 +683,7 @@ async def _post_bdapps_php(
                     "BDApps upstream %s returned HTTP %s (body=%r)",
                     target_url,
                     resp.status_code,
-                    (resp.text or "")[:240],
+                    _redact_sensitive_text((resp.text or "")[:240]),
                 )
             except Exception as exc:
                 last_exc = exc
@@ -716,7 +721,7 @@ async def _post_bdapps_php(
                     "BDApps IPv4 transport %s returned HTTP %s (body=%r)",
                     target_url,
                     resp.status_code,
-                    (resp.text or "")[:240],
+                    _redact_sensitive_text((resp.text or "")[:240]),
                 )
         except Exception as exc:
             last_exc = exc
@@ -757,7 +762,7 @@ async def _post_bdapps_php(
                             ip_url,
                             hostname,
                             resp.status_code,
-                            (resp.text or "")[:240],
+                            _redact_sensitive_text((resp.text or "")[:240]),
                         )
                 except Exception as exc:
                     last_exc = exc
@@ -918,7 +923,7 @@ async def _check_analysis_quota_only(
             status_code=429,
             content={
                 **quota_state,
-                "detail": "আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে! আনলিমিট�েড অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।",
+                "detail": "আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে! আনলিমিটেড অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।",
             },
         )
     return quota_state, None
@@ -3975,7 +3980,8 @@ async def relay_bdapps_proxy(payload: BdappsRelayRequest) -> JSONResponse:
 
 @app.post("/api/contact")
 async def submit_contact(payload: ContactMessageInput) -> dict[str, str]:
-    logger.info("Contact message received from %s <%s>", payload.name, payload.email)
+    email_hash = hashlib.sha256(payload.email.strip().lower().encode("utf-8")).hexdigest()[:12]
+    logger.info("Contact message received (sender_hash=%s, msg_len=%d)", email_hash, len(payload.message.strip()))
     return {
         "status": "received",
         "message": "ধন্যবাদ! আপনার বার্তাটি সফলভাবে গৃহীত হয়েছে।",

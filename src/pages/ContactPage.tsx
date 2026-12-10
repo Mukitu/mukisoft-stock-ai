@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { ExternalLink, User } from 'lucide-react';
 import { submitContactMessage } from '../services/apiClient';
 import { WHATSAPP_COMMUNITY_URL, WhatsAppIcon } from '../components/common/WhatsAppCommunity';
@@ -86,6 +87,12 @@ export function ContactPage() {
           <div>
             <strong className="text-slate-900">অবস্থান:</strong> রাজশাহী, বাংলাদেশ
           </div>
+          <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-600 leading-relaxed">
+            <strong className="text-slate-900">অভিযোগ ও রিফান্ড SLA:</strong> বিলিং বা টেকনিক্যাল ত্রুটি/দ্বৈত চার্জের ক্ষেত্রে ৭ দিনের মধ্যে যোগাযোগ করলে ৪৮ ঘণ্টায় প্রাথমিক সাড়া এবং ৭–১০ কার্যদিবসে সমাধান করা হয়। বিস্তারিত:{' '}
+            <Link to="/risk-disclosure" className="text-blue-700 font-semibold hover:underline">
+              শর্তাবলি ও রিফান্ড নীতিমালা
+            </Link>
+          </div>
           <div className="pt-2" data-export-ignore="true">
             <a
               href={WHATSAPP_COMMUNITY_URL}
@@ -104,7 +111,7 @@ export function ContactPage() {
       <div className="md:col-span-7 bg-white border border-slate-200 p-8 rounded-2xl">
         <h1 className="text-2xl font-bold text-slate-900 mb-2">সরাসরি বার্তা পাঠান</h1>
         <p className="text-slate-500 text-sm mb-6">
-          সফটওয়্যার সাবস্ক্রিপশন, অ্যাকাউন্ট বা টেকনিক্যাল সহযোগিতার জন্য নিচের ফর্মটি পূরণ করুন (দ্রষ্টব্য: আমরা কোনো ব্যক্তিগত বিনিয়োগ পরামর্শ বা শেয়ার কেনাবেচার টিপস প্রদান করি না)।
+          সফটওয়্যার সাবস্ক্রিপশন, অ্যাকাউন্ট, রিফান্ড বা টেকনিক্যাল সহযোগিতার জন্য নিচের ফর্মটি পূরণ করুন (দ্রষ্টব্য: আমরা কোনো ব্যক্তিগত বিনিয়োগ পরামর্শ দেই না এবং কখনোই আপনার BO অ্যাকাউন্ট, CDBL বা ব্যাংকিং পাসওয়ার্ড চাই না—অনুগ্রহ করে তা শেয়ার করবেন না)।
         </p>
 
         {status && (

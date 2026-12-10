@@ -119,11 +119,11 @@ export function ReportExportFooter({ refId, timestamp }: ReportExportFooterProps
         <div className="pt-1.5 border-t border-slate-100 text-[10px] leading-relaxed text-slate-600 max-w-3xl space-y-1">
           <div>
             <strong className="text-slate-800">Disclaimer (Research Only — Not Financial Advice):</strong>{' '}
-            Automated mathematical &amp; technical indicator summary from public DSE/CSE data for educational and self-directed research purposes only. MukiSoft Technology is an independent software analytics provider (not affiliated with DSE/CSE and not a BSEC-licensed investment advisor, merchant banker, or broker), does not provide insider/PSI information, and does not guarantee returns.
+            Automated mathematical &amp; technical indicator summary from public DSE/CSE data (subject to feed delay; verify on dsebd.org &amp; cse.com.bd) for educational and self-directed research only. MukiSoft Technology (Rajshahi, BD · contact@mukisoft.tech) is an independent software provider—not affiliated with DSE/CSE, not a BSEC-licensed investment advisor, merchant banker, or broker, never accesses BO/CDBL accounts or holds client funds/securities, does not provide insider/PSI information, and never guarantees returns.
           </div>
           <div>
             <strong className="text-slate-800">সতর্কীকরণ:</strong>{' '}
-            এই রিপোর্টটি কেবল শিক্ষামূলক ও নিজস্ব গবেষণার জন্য স্বয়ংক্রিয় টেকনিক্যাল ইন্ডিকেটর সারাংশ—বিনিয়োগ পরামর্শ বা শেয়ার কেনার টিপস নয়; বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণ আপনার নিজের।
+            এই রিপোর্টটি কেবল শিক্ষামূলক ও নিজস্ব গবেষণার জন্য স্বয়ংক্রিয় টেকনিক্যাল ইন্ডিকেটর সারাংশ—বিনিয়োগ পরামর্শ বা শেয়ার কেনার টিপস নয়; আমরা কখনোই BO/CDBL অ্যাকাউন্ট বা আমানত অ্যাক্সেস করি না। বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণ আপনার নিজের।
           </div>
         </div>
       </div>

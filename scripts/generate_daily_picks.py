@@ -288,9 +288,10 @@ def build_bangla_quantitative_summary(result: dict[str, Any]) -> str:
     )
     return (
         f"বর্তমানে {symbol} ({exchange}) শেয়ারটির সর্বশেষ ক্লোজিং দর ৳{price:.2f} ({change_pct:+.2f}%) এবং ২০টি টেকনিক্যাল সূচকের মধ্যে "
-        f"{bull_votes}টি ইতিবাচক ও {bear_votes}টি সতর্কতামূলক সংকেত দিচ্ছে (XGBoost কনফিডেন্স {confidence:.1f}%)। "
+        f"{bull_votes}টি ইতিবাচক ও {bear_votes}টি সতর্কতামূলক অবস্থানে রয়েছে (XGBoost মডেল স্কোর {confidence:.1f}%)। "
         f"RSI(14) মান {rsi:.1f}, ভলিউম রেশিও {vol_ratio:.2f}x; {trend_note} এবং {momentum_note}। "
-        f"গাণিতিক রেফারেন্স রেজিস্ট্যান্স ৳{target:.2f} এবং সাপোর্ট / ঝুঁকি রেফারেন্স ৳{stop_loss:.2f}।"
+        f"মডেল রেফারেন্স রেজিস্ট্যান্স (R1) ৳{target:.2f} এবং টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1) ৳{stop_loss:.2f} "
+        f"(কেবল শিক্ষামূলক ও রিসার্চ রেফারেন্স; বিনিয়োগ পরামর্শ নয়)।"
     )
 
 

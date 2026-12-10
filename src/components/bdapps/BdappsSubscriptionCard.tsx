@@ -464,7 +464,7 @@ export function BdappsSubscriptionCard({
           className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-400 text-blue-700 focus:ring-blue-600 cursor-pointer"
         />
         <span className="min-w-0 break-words">
-          <strong className="text-slate-900">I Agree:</strong> আমি নিশ্চিত করছি যে MukiSoft Stock AI কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা (Investment Advisor) নয়; এটি শুধুমাত্র গাণিতিক মার্কেট রিসার্চ ও টেকনিক্যাল অ্যানালাইসিস সফটওয়্যার। আমি সফটওয়্যার টুল ব্যবহারের জন্য সাবস্ক্রিপশন নিচ্ছি (যেকোনো সময় ড্যাশবোর্ড থেকে বাতিলযোগ্য) এবং আমার বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণভাবে আমার নিজস্ব। এই সাবস্ক্রিপশন ফি শুধুমাত্র সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee)—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়।{' '}
+          <strong className="text-slate-900">I Agree:</strong> আমি নিশ্চিত করছি যে MukiSoft Stock AI কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা (Investment Advisor) নয়; এটি শুধুমাত্র গাণিতিক মার্কেট রিসার্চ ও টেকনিক্যাল অ্যানালাইসিস সফটওয়্যার। এই প্ল্যাটফর্ম কখনোই আমার BO (Beneficiary Owner) অ্যাকাউন্ট, CDBL বা ব্রোকারেজ ট্রেডিং পাসওয়ার্ড চায় না, শেয়ার কেনাবেচা করে না বা আমার কোনো তহবিল/আমানত ধারণ করে না। আমি সফটওয়্যার টুল ব্যবহারের জন্য দৈনিক অটো-রিনিউয়াল (২.৭৮ টাকা/দিন BDT, ভ্যাট+এসডি+এসসি সহ) সাবস্ক্রিপশন নিচ্ছি—যা শুধুমাত্র সফটওয়্যার অ্যাক্সেস ফি (SaaS Tool Access Fee), কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়, এবং যেকোনো সময় ড্যাশবোর্ড থেকে ১-ক্লিকে বাতিলযোগ্য; আমার বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণভাবে আমার নিজস্ব।{' '}
           <a
             href="/risk-disclosure"
             target="_blank"
@@ -512,11 +512,11 @@ export function BdappsSubscriptionCard({
             <h2 className="text-lg sm:text-2xl font-extrabold text-slate-900 tracking-tight leading-snug">
               ২.৭৮ টাকা /দিন{' '}
               <span className="text-xs sm:text-sm font-semibold text-slate-600 inline-block">
-                (ভ্যাট + এসডি + এসসি সহ)
+                (ভ্যাট + এসডি + এসসি সহ · দৈনিক অটো-রিনিউয়াল)
               </span>
             </h2>
             <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed">
-              এটি শুধুমাত্র <strong className="text-slate-800">সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee)</strong>—Robi &amp; Cirkle OTP দিয়ে অ্যাক্টিভেট করে আনলিমিটেড কোয়ান্টিটেটিভ স্ক্রিনার স্ক্যান, মাল্টি-ইন্ডিকেটর ড্যাশবোর্ড ও PDF/PNG রিসার্চ রিপোর্ট আনলক করুন। আমরা কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার সেবা বিক্রি করি না।
+              এটি শুধুমাত্র BDT-তে <strong className="text-slate-800">সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee)</strong>—Robi &amp; Cirkle OTP দিয়ে অ্যাক্টিভেট করে আনলিমিটেড কোয়ান্টিটেটিভ স্ক্রিনার স্ক্যান, মাল্টি-ইন্ডিকেটর ড্যাশবোর্ড ও PDF/PNG রিসার্চ রিপোর্ট আনলক করুন। কোনো BO অ্যাকাউন্ট, CDBL ক্রেডেনশিয়াল বা ব্রোকারেজ পাসওয়ার্ড প্রয়োজন নেই; আমরা কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার সেবা বিক্রি করি না।
             </p>
           </div>
 
@@ -776,7 +776,7 @@ export function BdappsSubscriptionCard({
 
       {/* Footer Note inside Card */}
       <div className="pt-3.5 sm:pt-4 border-t border-slate-200 text-[11px] text-slate-500 leading-relaxed">
-        🔒 Robi &amp; Cirkle (বিডিঅ্যাপস) • যেকোনো সময় ড্যাশবোর্ড থেকে এক ক্লিকে বাতিল করুন
+        🔒 Robi &amp; Cirkle (BDApps) · দৈনিক অটো-রিনিউয়াল (BDT) · যেকোনো সময় ড্যাশবোর্ড থেকে ১-ক্লিকে বাতিলযোগ্য · কোনো BO/CDBL অ্যাক্সেস নয়
       </div>
     </div>
   );

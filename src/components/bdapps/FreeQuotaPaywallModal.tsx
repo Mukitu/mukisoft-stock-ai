@@ -103,8 +103,8 @@ export function FreeQuotaPaywallModal({
               ।
             </p>
             <div className="rounded-lg bg-blue-50/80 border border-blue-200/80 px-3 py-2 text-[11px] text-slate-700 leading-relaxed">
-              <strong className="text-slate-900">সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee):</strong>{' '}
-              এই ফি কেবল সফটওয়্যার টুল ব্যবহারের জন্য—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়। নিচের বাধ্যতামূলক সম্মতি বক্সে টিক দিয়ে Robi &amp; Cirkle OTP সাবস্ক্রিপশন নিশ্চিত করুন।
+              <strong className="text-slate-900">সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee · দৈনিক অটো-রিনিউয়াল):</strong>{' '}
+              BDT-তে এই ফি কেবল সফটওয়্যার টুল ব্যবহারের জন্য (যেকোনো সময় ড্যাশবোর্ড থেকে ১-ক্লিকে বাতিলযোগ্য)—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়। MukiSoft Stock AI কখনোই আপনার BO অ্যাকাউন্ট, CDBL ক্রেডেনশিয়াল বা ব্রোকারেজ পাসওয়ার্ড চায় না। নিচের বাধ্যতামূলক সম্মতি বক্সে টিক দিয়ে Robi &amp; Cirkle OTP সাবস্ক্রিপশন নিশ্চিত করুন।
             </div>
           </div>
 

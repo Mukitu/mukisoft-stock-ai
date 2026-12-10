@@ -476,7 +476,12 @@ export function buildStructuredBanglaReport(analysis: StockAnalysis): Structured
         ? `RSI(14) বর্তমানে ${rsi14.toFixed(1)}—দ্রুত বৃদ্ধির পর ওভারবট বা উচ্চ-মোমেন্টাম জোনে অবস্থান করছে।`
         : `RSI(14) বর্তমানে ${rsi14.toFixed(1)}—লেনদেনের গতি ভারসাম্যপূর্ণ অবস্থায় রয়েছে।`;
 
-  const rawExtra = (analysis.ai_analysis_bn || '').trim();
+  const rawExtra = (analysis.ai_analysis_bn || '')
+    .trim()
+    .replace(/সতর্কতামূলক সংকেত দিচ্ছে/g, 'সতর্কতামূলক অবস্থানে রয়েছে')
+    .replace(/XGBoost কনফিডেন্স/g, 'XGBoost মডেল স্কোর')
+    .replace(/গাণিতিক রেফারেন্স রেজিস্ট্যান্স/g, 'মডেল রেফারেন্স রেজিস্ট্যান্স (R1)')
+    .replace(/সাপোর্ট \/ ঝুঁকি রেফারেন্স/g, 'টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1)');
   const isGeneric =
     !rawExtra ||
     rawExtra.includes('মেশিন লার্নিং মডেলের বিশ্লেষণে অবস্থান') ||

@@ -202,8 +202,8 @@ def evaluate_20_indicator_consensus(
 ) -> dict[str, Any]:
     """
     Unified 20-indicator quantitative consensus engine synchronized with XGBoost ML.
-    Requires ML Strong Buy (signal_code == 2) AND >= 14/20 bullish indicators AND non-sideways
-    to emit 'AI টেকনিক্যাল সিগন্যাল: Strong Bullish Setup'.
+    Requires ML Strong Bullish Momentum (signal_code == 2) AND >= 14/20 bullish indicators
+    AND non-sideways to emit 'কোয়ান্টিটেটিভ স্কোর: Strong Bullish Momentum'.
     """
     closes = df["close"].astype(float).tolist()
     highs = df["high"].astype(float).tolist() if "high" in df.columns else closes

@@ -13,7 +13,10 @@ export function Footer() {
             className="h-7 w-auto"
           />
           <span>
-            © 2026 <strong className="text-slate-900 font-semibold">MukiSoft Technology</strong> · Founded by Mukitu Islam Nishat
+            © 2026 <strong className="text-slate-900 font-semibold">MukiSoft Technology</strong> · Rajshahi, Bangladesh ·{' '}
+            <a href="mailto:contact@mukisoft.tech" className="hover:text-blue-700 underline-offset-2 hover:underline">
+              contact@mukisoft.tech
+            </a>
           </span>
         </div>
 
@@ -32,7 +35,7 @@ export function Footer() {
               যোগাযোগ
             </Link>
             <Link to="/risk-disclosure" className="text-blue-700 hover:underline font-semibold">
-              শর্তাবলি, প্রাইভেসি ও ঝুঁকি নীতিমালা
+              শর্তাবলি, BO নীতিমালা, প্রাইভেসি ও রিফান্ড
             </Link>
             <a
               href={WHATSAPP_COMMUNITY_URL}
@@ -46,7 +49,7 @@ export function Footer() {
             </a>
           </div>
           <p className="text-[11px] text-slate-400">
-            সতর্কীকরণ (Educational &amp; Research Tool Only): MukiSoft Technology কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা, মার্চেন্ট ব্যাংকার বা স্টক ব্রোকার নয়; MukiSoft Stock AI কেবল শিক্ষামূলক ও নিজস্ব গবেষণার জন্য কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স সফটওয়্যার—কোনো বিনিয়োগ পরামর্শ বা শেয়ার কেনাবেচার টিপস নয়।
+            সতর্কীকরণ (Educational &amp; Research Tool Only): MukiSoft Technology কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা, মার্চেন্ট ব্যাংকার বা স্টক ব্রোকার নয় এবং DSE/CSE-এর সাথে অধিভুক্ত নয়। আমরা কখনোই কোনো ব্যবহারকারীর BO অ্যাকাউন্ট, CDBL ক্রেডেনশিয়াল বা আমানত অ্যাক্সেস করি না; MukiSoft Stock AI কেবল শিক্ষামূলক কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল অ্যানালিটিক্স সফটওয়্যার—কোনো বিনিয়োগ পরামর্শ নয়।
           </p>
         </div>
       </div>

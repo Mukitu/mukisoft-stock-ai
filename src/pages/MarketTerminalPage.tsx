@@ -429,6 +429,11 @@ export function MarketTerminalPage() {
                 {timeframe} · {toBanglaDigits(timeframeOhlcv.length)} ক্যান্ডেল
               </span>
             )}
+            {timeframe === '1m' && (!analysis?.intraday_history || analysis.intraday_history.length < 20) && (
+              <span className="text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
+                OHLC রেঞ্জ ডিস্ট্রিবিউশন ভিউ (রিয়েল-টাইম ২০+ ইন্ট্রাডে টিক জমা হওয়া পর্যন্ত)
+              </span>
+            )}
             {analysis?.is_stale && (
               <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
                 সর্বশেষ ক্লোজিং ক্যাশ
