@@ -70,7 +70,10 @@ export function ContactPage() {
             <strong className="text-slate-900">প্রতিষ্ঠান:</strong> MukiSoft Technology
           </div>
           <div>
-            <strong className="text-slate-900">ইমেইল:</strong> contact@mukisoft.tech
+            <strong className="text-slate-900">ইমেইল:</strong>{' '}
+            <a href="mailto:contact@mukisoft.tech" className="text-blue-700 font-semibold hover:underline">
+              contact@mukisoft.tech
+            </a>
           </div>
           <div className="flex items-center gap-1">
             <strong className="text-slate-900">ওয়েবসাইট:</strong>

@@ -691,8 +691,8 @@ async def _post_bdapps_php(
                     "BDApps primary client failed for %s: %s: %s (cause=%r)",
                     target_url,
                     type(exc).__name__,
-                    exc,
-                    exc.__cause__,
+                    _redact_sensitive_text(str(exc)),
+                    _redact_sensitive_text(str(exc.__cause__)) if exc.__cause__ else None,
                 )
 
         # 2. Dedicated IPv4-bound HTTP/1.1 client with fresh TLS context
@@ -729,8 +729,8 @@ async def _post_bdapps_php(
                 "BDApps IPv4 transport failed for %s: %s: %s (cause=%r)",
                 target_url,
                 type(exc).__name__,
-                exc,
-                exc.__cause__,
+                _redact_sensitive_text(str(exc)),
+                _redact_sensitive_text(str(exc.__cause__)) if exc.__cause__ else None,
             )
 
         # 3. Direct IPv4 + TLS SNI fallback (bypasses container DNS / IPv6 routing issues)
@@ -771,8 +771,8 @@ async def _post_bdapps_php(
                         ip_url,
                         hostname,
                         type(exc).__name__,
-                        exc,
-                        exc.__cause__,
+                        _redact_sensitive_text(str(exc)),
+                        _redact_sensitive_text(str(exc.__cause__)) if exc.__cause__ else None,
                     )
 
     return last_status, None, last_exc
@@ -831,7 +831,7 @@ async def _check_bdapps_status_detailed(
         logger.warning(
             "BDApps subscriber verification failed across all candidates: %s: %s",
             type(last_exc).__name__,
-            last_exc,
+            _redact_sensitive_text(str(last_exc)),
         )
     return None, "NETWORK_ERROR"
 
@@ -877,7 +877,11 @@ async def verify_bdapps_subscriber(
         if is_active is not None:
             return bool(is_active)
     except (asyncio.TimeoutError, Exception) as exc:
-        logger.warning("BDApps quota pre-check timed out/failed (>%.1fs): %s", BDAPPS_QUOTA_CHECK_TIMEOUT, exc)
+        logger.warning(
+            "BDApps quota pre-check timed out/failed (>%.1fs): %s",
+            BDAPPS_QUOTA_CHECK_TIMEOUT,
+            _redact_sensitive_text(str(exc)),
+        )
     return _has_local_active_subscriber_session(subscriber_id, mobile)
 
 
@@ -1039,6 +1043,21 @@ def build_deterministic_bangla_advice(result: dict[str, Any]) -> str:
     )
 
 
+_PROHIBITED_ADVISORY_RE = re.compile(
+    r"(?:কিনুন|বিক্রি\s*করুন|শেয়ার\s*টিপস|নিশ্চিত\s*লাভ|নিশ্চিত\s*মুনাফা|গ্যারান্টি|টার্গেট\s*প্রাইস|স্টপ\s*লস|সুপারিশ\s*কর|"
+    r"বিনিয়োগ\s*পরামর্শ\s*দি|\bbuy\s+now\b|\bsell\s+now\b|\bguaranteed\b|\brisk[- ]?free\b|\binsider\b|\bprice\s+sensitive\b)",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_or_fallback_ai_advice(raw_text: str, fallback: str) -> str:
+    """Ensures LLM-generated research text never contains advisory directives, guarantees, or insider claims."""
+    cleaned = (raw_text or "").strip()
+    if not cleaned or _PROHIBITED_ADVISORY_RE.search(cleaned):
+        return fallback
+    return cleaned
+
+
 async def generate_humanized_advice(result: dict[str, Any], extra_info: str = "") -> str:
     symbol = result["symbol"]
     exchange = result["exchange"]
@@ -1071,7 +1090,8 @@ async def generate_humanized_advice(result: dict[str, Any], extra_info: str = ""
         f"Model Reference Resistance (R1): {target:.2f} BDT, Technical Support / Risk Boundary (S1): {stop_loss:.2f} BDT. Data Source: {extra_info}"
     )
     try:
-        return await call_groq_chat([{"role": "user", "content": prompt}], max_tokens=300, temperature=0.4)
+        generated = await call_groq_chat([{"role": "user", "content": prompt}], max_tokens=300, temperature=0.4)
+        return _sanitize_or_fallback_ai_advice(generated, fallback)
     except Exception as exc:
         logger.info("Groq advice fallback for %s: %s", symbol, exc)
         return fallback
@@ -3624,7 +3644,7 @@ async def analyze_document(
                         detail="Vision OCR API কী বর্তমানে অনুমোদিত নয়। অনুগ্রহ করে নিচের ম্যানুয়াল দর (Close / LTP) ব্যবহার করুন।",
                     )
                 if resp.status_code >= 400:
-                    logger.warning("Groq Vision HTTP %s on %s for %s: %s", resp.status_code, v_model, clean_symbol, resp.text[:240])
+                    logger.warning("Groq Vision HTTP %s on %s for %s: %s", resp.status_code, v_model, clean_symbol, _redact_sensitive_text(resp.text[:240]))
                     continue
                 body = resp.json()
                 if "choices" in body and body["choices"]:
@@ -3939,8 +3959,8 @@ async def _relay_to_bdapps_php(endpoint_key: str, payload: BdappsRelayRequest) -
         "BDApps relay %s exhausted all candidates (%s: %s, cause=%r)",
         php_file,
         type(last_exc).__name__,
-        last_exc,
-        last_exc.__cause__,
+        _redact_sensitive_text(str(last_exc)),
+        _redact_sensitive_text(str(last_exc.__cause__)) if last_exc.__cause__ else None,
     )
     return JSONResponse(
         status_code=502,

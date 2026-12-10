@@ -934,7 +934,7 @@ export async function fetchStockAnalysis(
       }
       return fallbackCached;
     }
-    console.warn(`[MukiSoft API] /api/analyze fallback (${res.status}) for ${cleanSym}:`, data);
+    console.warn(`[MukiSoft API] /api/analyze fallback (${res.status}) for ${cleanSym}`);
     throw new DataUnavailableError(DATA_UNAVAILABLE_BN);
   }
 
@@ -1155,24 +1155,17 @@ export async function submitContactMessage(payload: {
   email: string;
   message: string;
 }): Promise<{ status: string; message: string }> {
-  try {
-    const res = await fetchFromApiWithFallback(
-      '/api/contact',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      },
-      6_000
-    );
-    if (res.ok) {
-      return await res.json();
-    }
-  } catch {
-    // Graceful local receipt confirmation when backend is waking up
+  const res = await fetchFromApiWithFallback(
+    '/api/contact',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    8_000
+  );
+  if (!res.ok) {
+    throw new Error('বার্তা পাঠানো সম্ভব হয়নি। অনুগ্রহ করে সরাসরি contact@mukisoft.tech-এ ইমেইল করুন।');
   }
-  return {
-    status: 'queued',
-    message: 'ধন্যবাদ! আপনার বার্তাটি সংরক্ষিত হয়েছে। সরাসরি যোগাযোগ: contact@mukisoft.tech',
-  };
+  return await res.json();
 }

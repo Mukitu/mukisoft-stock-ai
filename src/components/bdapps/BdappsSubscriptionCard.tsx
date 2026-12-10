@@ -776,7 +776,10 @@ export function BdappsSubscriptionCard({
 
       {/* Footer Note inside Card */}
       <div className="pt-3.5 sm:pt-4 border-t border-slate-200 text-[11px] text-slate-500 leading-relaxed">
-        🔒 Robi &amp; Cirkle (BDApps) · দৈনিক অটো-রিনিউয়াল (BDT) · যেকোনো সময় ড্যাশবোর্ড থেকে ১-ক্লিকে বাতিলযোগ্য · কোনো BO/CDBL অ্যাক্সেস নয়
+        🔒 MukiSoft Technology · Robi &amp; Cirkle (BDApps) · দৈনিক অটো-রিনিউয়াল (২.৭৮ টাকা/দিন BDT) · যেকোনো সময় ড্যাশবোর্ড থেকে ১-ক্লিকে বাতিলযোগ্য · কোনো BO/CDBL অ্যাক্সেস নয় · সহায়তা:{' '}
+        <a href="mailto:contact@mukisoft.tech" className="text-blue-700 hover:underline font-semibold">
+          contact@mukisoft.tech
+        </a>
       </div>
     </div>
   );

@@ -482,8 +482,13 @@ export function buildStructuredBanglaReport(analysis: StockAnalysis): Structured
     .replace(/XGBoost কনফিডেন্স/g, 'XGBoost মডেল স্কোর')
     .replace(/গাণিতিক রেফারেন্স রেজিস্ট্যান্স/g, 'মডেল রেফারেন্স রেজিস্ট্যান্স (R1)')
     .replace(/সাপোর্ট \/ ঝুঁকি রেফারেন্স/g, 'টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1)');
+  const hasProhibitedAdvisoryText =
+    /(?:কিনুন|বিক্রি\s*করুন|শেয়ার\s*টিপস|নিশ্চিত\s*লাভ|নিশ্চিত\s*মুনাফা|গ্যারান্টি|টার্গেট\s*প্রাইস|স্টপ\s*লস|সুপারিশ\s*কর|বিনিয়োগ\s*পরামর্শ\s*দি|\bbuy\s+now\b|\bsell\s+now\b|\bguaranteed\b|\brisk[- ]?free\b|\binsider\b|\bprice\s+sensitive\b)/i.test(
+      rawExtra
+    );
   const isGeneric =
     !rawExtra ||
+    hasProhibitedAdvisoryText ||
     rawExtra.includes('মেশিন লার্নিং মডেলের বিশ্লেষণে অবস্থান') ||
     rawExtra.includes('চূড়ান্ত AI সিদ্ধান্ত');
 

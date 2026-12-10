@@ -23,7 +23,7 @@ export function WhatsAppReportBanner() {
   return (
     <aside
       data-export-ignore="true"
-      aria-label="Official WhatsApp Trader Community"
+      aria-label="Official WhatsApp Research Community"
       className="bg-emerald-50/90 border border-emerald-200 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
     >
       <div className="flex items-start sm:items-center gap-3 min-w-0">
