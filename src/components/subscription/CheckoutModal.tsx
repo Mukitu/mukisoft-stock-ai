@@ -120,6 +120,7 @@ export function CheckoutModal({
     useState<VerificationPhase>('validating');
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [claimResult, setClaimResult] = useState<PaymentClaimResponse | null>(null);
+  const [resubmittedPending, setResubmittedPending] = useState(false);
   const abortPollingRef = useRef(false);
   const countdownTimerRef = useRef<number | null>(null);
 
@@ -177,6 +178,7 @@ export function CheckoutModal({
       stopVerificationTimers();
       setVerifyingGateway(false);
       setClaimResult(null);
+      setResubmittedPending(false);
       setSubmitError(null);
       setCopiedNumber(false);
     }
@@ -304,58 +306,152 @@ export function CheckoutModal({
     }
 
     setSubmitting(true);
+    setResubmittedPending(false);
     try {
-      // 1. Check duplicate trx_id in Supabase public.payment_requests
-      let isDuplicate = false;
-      const { data: dupRpc, error: dupRpcErr } = await supabase.rpc('check_trx_id_exists', {
-        p_trx_id: cleanTrx,
-      });
-
-      if (!dupRpcErr && typeof dupRpc === 'boolean') {
-        isDuplicate = dupRpc;
-      } else {
-        const { data: existingDup } = await supabase
-          .from('payment_requests')
-          .select('id')
-          .eq('trx_id', cleanTrx)
-          .maybeSingle();
-        isDuplicate = Boolean(existingDup);
+      // 1. Smart TrxID lookup: distinguish 'approved' vs caller's own 'pending' re-submission
+      interface TrxLookupResult {
+        exists: boolean;
+        status: string | null;
+        is_owner: boolean;
+        matches_sender: boolean;
+        request_id?: string | null;
+        plan_months?: number | null;
+        base_amount_bdt?: number | null;
+        discount_amount_bdt?: number | null;
+        final_amount_bdt?: number | null;
+        coupon_code?: string | null;
       }
 
-      if (isDuplicate) {
-        setSubmitError('এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে');
-        return;
-      }
+      let lookup: TrxLookupResult = {
+        exists: false,
+        status: null,
+        is_owner: false,
+        matches_sender: false,
+      };
 
-      // 2. Insert new claim row into public.payment_requests as status = 'pending'
-      const { data: inserted, error: insertErr } = await supabase
-        .from('payment_requests')
-        .insert({
-          user_id: user.id,
-          user_email: user.email || '',
-          sender_number: normalizedSender,
-          trx_id: cleanTrx,
-          plan_months: planMonths,
-          base_amount_bdt: baseAmountBdt,
-          coupon_code: appliedCoupon?.code || null,
-          discount_amount_bdt: discountAmountBdt,
-          final_amount_bdt: finalAmountBdt,
-          status: 'pending',
-          verification_mode: 'auto',
-        })
-        .select('id')
-        .single();
-
-      if (insertErr) {
-        if (insertErr.code === '23505') {
-          setSubmitError('এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে');
-        } else {
-          setSubmitError(insertErr.message || 'পেমেন্ট রিকোয়েস্ট জমা দিতে সমস্যা হয়েছে।');
+      const { data: lookupData, error: lookupErr } = await supabase.rpc(
+        'lookup_trx_id_for_claim',
+        {
+          p_trx_id: cleanTrx,
+          p_sender_number: normalizedSender,
         }
-        return;
+      );
+
+      if (!lookupErr && lookupData && typeof lookupData === 'object') {
+        lookup = lookupData as TrxLookupResult;
+      } else {
+        // Fallback when lookup_trx_id_for_claim RPC is not yet deployed:
+        // first check user's own rows via RLS, then global check_trx_id_exists
+        const { data: ownRow } = await supabase
+          .from('payment_requests')
+          .select(
+            'id, sender_number, status, plan_months, base_amount_bdt, discount_amount_bdt, final_amount_bdt, coupon_code'
+          )
+          .ilike('trx_id', cleanTrx)
+          .eq('user_id', user.id)
+          .maybeSingle();
+
+        if (ownRow) {
+          const ownSender = normalizeSenderMobile(String(ownRow.sender_number || ''));
+          lookup = {
+            exists: true,
+            status: String(ownRow.status || 'pending'),
+            is_owner: true,
+            matches_sender: ownSender === normalizedSender,
+            request_id: String(ownRow.id),
+            plan_months: Number(ownRow.plan_months || planMonths),
+            base_amount_bdt: Number(ownRow.base_amount_bdt ?? baseAmountBdt),
+            discount_amount_bdt: Number(ownRow.discount_amount_bdt ?? discountAmountBdt),
+            final_amount_bdt: Number(ownRow.final_amount_bdt ?? finalAmountBdt),
+            coupon_code: ownRow.coupon_code ? String(ownRow.coupon_code) : null,
+          };
+        } else {
+          const { data: dupRpc } = await supabase.rpc('check_trx_id_exists', {
+            p_trx_id: cleanTrx,
+          });
+          if (dupRpc === true) {
+            lookup = {
+              exists: true,
+              status: 'approved',
+              is_owner: false,
+              matches_sender: false,
+            };
+          }
+        }
       }
 
-      const requestId = inserted?.id || '';
+      let requestId = '';
+      let isPendingResubmission = false;
+      let effectivePlanMonths = planMonths;
+      let effectiveBaseAmount = baseAmountBdt;
+      let effectiveDiscountAmount = discountAmountBdt;
+      let effectiveFinalAmount = finalAmountBdt;
+      let effectiveCouponCode: string | null = appliedCoupon?.code || null;
+
+      if (lookup.exists) {
+        if (lookup.status === 'approved') {
+          setSubmitError('এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত ও অনুমোদিত হয়েছে।');
+          return;
+        }
+        if (lookup.status === 'rejected') {
+          setSubmitError(
+            'এই Transaction ID-টি ইতিমধ্যে বাতিল (Rejected) হয়েছে। সহায়তার জন্য WhatsApp বা ইমেইলে যোগাযোগ করুন।'
+          );
+          return;
+        }
+        if (
+          lookup.status === 'pending' &&
+          lookup.is_owner &&
+          lookup.matches_sender &&
+          lookup.request_id
+        ) {
+          // Re-submitted same pending TrxID + Sender Number: reuse existing pending row and re-verify
+          isPendingResubmission = true;
+          requestId = String(lookup.request_id);
+          effectivePlanMonths = Number(lookup.plan_months || planMonths);
+          effectiveBaseAmount = Number(lookup.base_amount_bdt ?? baseAmountBdt);
+          effectiveDiscountAmount = Number(lookup.discount_amount_bdt ?? discountAmountBdt);
+          effectiveFinalAmount = Number(lookup.final_amount_bdt ?? finalAmountBdt);
+          effectiveCouponCode = lookup.coupon_code || null;
+        } else {
+          setSubmitError(
+            lookup.is_owner
+              ? 'এই Transaction ID-টি ইতিমধ্যে ভিন্ন প্রেরক নম্বর দিয়ে জমা দেওয়া হয়েছে।'
+              : 'এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে।'
+          );
+          return;
+        }
+      } else {
+        // 2. Insert brand-new claim row into public.payment_requests as status = 'pending'
+        const { data: inserted, error: insertErr } = await supabase
+          .from('payment_requests')
+          .insert({
+            user_id: user.id,
+            user_email: user.email || '',
+            sender_number: normalizedSender,
+            trx_id: cleanTrx,
+            plan_months: planMonths,
+            base_amount_bdt: baseAmountBdt,
+            coupon_code: appliedCoupon?.code || null,
+            discount_amount_bdt: discountAmountBdt,
+            final_amount_bdt: finalAmountBdt,
+            status: 'pending',
+            verification_mode: 'auto',
+          })
+          .select('id')
+          .single();
+
+        if (insertErr) {
+          if (insertErr.code === '23505') {
+            setSubmitError('এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে।');
+          } else {
+            setSubmitError(insertErr.message || 'পেমেন্ট রিকোয়েস্ট জমা দিতে সমস্যা হয়েছে।');
+          }
+          return;
+        }
+
+        requestId = inserted?.id || '';
+      }
 
       // 3. Transition to SSLCommerz-style Secure Verification Overlay & 15s Auto-Polling (5 x 3s)
       abortPollingRef.current = false;
@@ -382,7 +478,7 @@ export function CheckoutModal({
         const gatewayResult = await verifyDirectCpanelGateway({
           trxId: cleanTrx,
           senderNumber: normalizedSender,
-          expectedAmount: finalAmountBdt,
+          expectedAmount: effectiveFinalAmount,
         });
 
         if (abortPollingRef.current) break;
@@ -433,24 +529,26 @@ export function CheckoutModal({
         }
       }
 
+      const wasCancelledByClose = abortPollingRef.current;
       stopVerificationTimers();
       setVerifyingGateway(false);
 
-      if (abortPollingRef.current && !matchedAndApproved) {
+      if (wasCancelledByClose && !matchedAndApproved) {
         return;
       }
 
       if (matchedAndApproved) {
+        setResubmittedPending(false);
         setClaimResult({
           status: 'approved',
           request_id: requestId,
           trx_id: cleanTrx,
           sender_number: normalizedSender,
-          plan_months: planMonths,
-          base_amount_bdt: baseAmountBdt,
-          discount_amount_bdt: discountAmountBdt,
-          final_amount_bdt: finalAmountBdt,
-          coupon_code: appliedCoupon?.code || null,
+          plan_months: effectivePlanMonths,
+          base_amount_bdt: effectiveBaseAmount,
+          discount_amount_bdt: effectiveDiscountAmount,
+          final_amount_bdt: effectiveFinalAmount,
+          coupon_code: effectiveCouponCode,
           subscription_ends_at: approvedEndsAt,
           support_whatsapp_number: effectiveSettings.support_whatsapp_number,
           support_email: effectiveSettings.support_email,
@@ -459,17 +557,18 @@ export function CheckoutModal({
         return;
       }
 
-      // 4. All 5 attempts completed without match -> keep row 'pending' & show support fallback
+      // 4. All attempts completed without match -> keep row 'pending' & show WhatsApp/Email support banner
+      setResubmittedPending(isPendingResubmission);
       setClaimResult({
         status: 'pending',
         request_id: requestId,
         trx_id: cleanTrx,
         sender_number: normalizedSender,
-        plan_months: planMonths,
-        base_amount_bdt: baseAmountBdt,
-        discount_amount_bdt: discountAmountBdt,
-        final_amount_bdt: finalAmountBdt,
-        coupon_code: appliedCoupon?.code || null,
+        plan_months: effectivePlanMonths,
+        base_amount_bdt: effectiveBaseAmount,
+        discount_amount_bdt: effectiveDiscountAmount,
+        final_amount_bdt: effectiveFinalAmount,
+        coupon_code: effectiveCouponCode,
         support_whatsapp_number: effectiveSettings.support_whatsapp_number,
         support_email: effectiveSettings.support_email,
       });
@@ -725,7 +824,9 @@ export function CheckoutModal({
                       Status: Pending Verification
                     </div>
                     <p className="text-xs sm:text-sm font-semibold text-amber-950 leading-relaxed">
-                      আপনার পেমেন্ট রিকোয়েস্টটি জমা হয়েছে এবং বর্তমানে প্রক্রিয়াধীন (Pending) রয়েছে। ১–২ মিনিট অপেক্ষার পরও স্বয়ংক্রিয়ভাবে চালু না হলে নিচের বাটনে ক্লিক করে সরাসরি WhatsApp বা ইমেইলে আপনার TrxID পাঠিয়ে দিন—অ্যাডমিন দ্রুত ম্যানুয়ালি অ্যাপ্রুভ করে দেবেন।
+                      {resubmittedPending
+                        ? 'আপনার এই পেমেন্ট রিকোয়েস্টটি ইতিমধ্যে জমা হয়েছে এবং বর্তমানে প্রক্রিয়াধীন (Pending) রয়েছে। দ্রুত যাচাইয়ের জন্য নিচের WhatsApp বাটনে ক্লিক করে আমাদের সাথে যোগাযোগ করুন।'
+                        : 'আপনার পেমেন্ট রিকোয়েস্টটি জমা হয়েছে এবং বর্তমানে প্রক্রিয়াধীন (Pending) রয়েছে। পেমেন্ট তথ্য স্বয়ংক্রিয়ভাবে যাচাই না হওয়ায় দ্রুত অ্যাপ্রুভালের জন্য নিচের WhatsApp বাটনে ক্লিক করে আমাদের সাথে যোগাযোগ করুন (অথবা ইমেইলে আপনার TrxID পাঠিয়ে দিন)।'}
                     </p>
                   </div>
                 </div>

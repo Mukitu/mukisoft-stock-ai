@@ -171,6 +171,67 @@ $$;
 revoke all on function public.approve_verified_payment_request(uuid, text) from public, anon;
 grant execute on function public.approve_verified_payment_request(uuid, text) to authenticated, service_role;
 
+-- 2b. Smart TrxID lookup for distinguishing 'approved' vs caller's 'pending' claim
+create or replace function public.lookup_trx_id_for_claim(
+  p_trx_id text,
+  p_sender_number text default null
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_req public.payment_requests%rowtype;
+  v_is_owner boolean;
+  v_req_digits text;
+  v_input_digits text;
+  v_matches_sender boolean;
+begin
+  select *
+    into v_req
+  from public.payment_requests
+  where upper(trim(trx_id)) = upper(trim(coalesce(p_trx_id, '')))
+  limit 1;
+
+  if not found then
+    return jsonb_build_object(
+      'exists', false,
+      'status', null,
+      'is_owner', false,
+      'matches_sender', false
+    );
+  end if;
+
+  v_is_owner := (auth.uid() is not null and v_req.user_id = auth.uid());
+  v_req_digits := regexp_replace(coalesce(v_req.sender_number, ''), '\D', '', 'g');
+  v_input_digits := regexp_replace(coalesce(p_sender_number, ''), '\D', '', 'g');
+  v_matches_sender := (
+    v_is_owner
+    and v_req_digits <> ''
+    and v_input_digits <> ''
+    and right(v_req_digits, 11) = right(v_input_digits, 11)
+  );
+
+  return jsonb_build_object(
+    'exists', true,
+    'status', v_req.status,
+    'is_owner', v_is_owner,
+    'matches_sender', v_matches_sender,
+    'request_id', case when v_is_owner then v_req.id else null end,
+    'plan_months', case when v_is_owner then v_req.plan_months else null end,
+    'base_amount_bdt', case when v_is_owner then v_req.base_amount_bdt else null end,
+    'discount_amount_bdt', case when v_is_owner then v_req.discount_amount_bdt else null end,
+    'final_amount_bdt', case when v_is_owner then v_req.final_amount_bdt else null end,
+    'coupon_code', case when v_is_owner then v_req.coupon_code else null end
+  );
+end;
+$$;
+
+revoke all on function public.lookup_trx_id_for_claim(text, text) from public;
+grant execute on function public.lookup_trx_id_for_claim(text, text) to authenticated, service_role;
+
 -- 3. One-time idempotent backfill for any already-approved payment_requests
 --    whose user_profiles.subscription_ends_at is NULL or shorter than expected
 --    (e.g. DLE3U3BMOX / nishat.af27@gmail.com).
