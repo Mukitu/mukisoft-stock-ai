@@ -36,6 +36,10 @@ import {
 } from '../context/AuthContext';
 import { MARKET_TIMEZONE } from '../config/marketSchedule';
 import { toBanglaDigits } from '../utils/quantConsensus';
+import {
+  ConfirmActionModal,
+  type ConfirmActionConfig,
+} from '../components/common/ConfirmActionModal';
 
 type AdminTab = 'settings' | 'payments' | 'coupons' | 'users';
 type PaymentFilter = 'all' | 'pending' | 'approved' | 'rejected';
@@ -142,8 +146,6 @@ export function AdminPage() {
   const [paymentSearch, setPaymentSearch] = useState('');
   const [copiedTrxId, setCopiedTrxId] = useState<string | null>(null);
   const [processingPaymentId, setProcessingPaymentId] = useState<string | null>(null);
-  const [rejectTarget, setRejectTarget] = useState<AdminPaymentRequest | null>(null);
-  const [rejectNote, setRejectNote] = useState('');
 
   // Tab 3: Coupon Manager (Super Admin only)
   const [newCouponCode, setNewCouponCode] = useState('');
@@ -160,8 +162,8 @@ export function AdminPage() {
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [roleModalUser, setRoleModalUser] = useState<UserProfile | null>(null);
   const [selectedNewRole, setSelectedNewRole] = useState<UserRole>('user');
-  const [deleteConfirmUser, setDeleteConfirmUser] = useState<UserProfile | null>(null);
   const [grantUser, setGrantUser] = useState<UserProfile | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmActionConfig | null>(null);
   const [grantExpiryInput, setGrantExpiryInput] = useState<string>(() =>
     toLocalDateTimeInputValue(new Date(Date.now() + 7 * 86_400_000))
   );
@@ -338,21 +340,18 @@ export function AdminPage() {
   }
 
   // Tab 1: Save Platform Settings (Super Admin only)
-  const handleSaveSettings = async (e: FormEvent) => {
-    e.preventDefault();
+  const executeSaveSettings = async (payload: {
+    free_trial_days: number;
+    monthly_price_bdt: number;
+    yearly_price_bdt: number;
+    payment_method_label: string;
+    payment_receiver_number: string;
+    support_whatsapp_number: string;
+    support_email: string;
+  }) => {
     if (!isSuperAdmin) return;
     setSavingSettings(true);
     try {
-      const payload = {
-        free_trial_days: Math.max(0, Math.floor(Number(settingsForm.free_trial_days) || 0)),
-        monthly_price_bdt: Math.max(0, Number(settingsForm.monthly_price_bdt) || 0),
-        yearly_price_bdt: Math.max(0, Number(settingsForm.yearly_price_bdt) || 0),
-        payment_method_label: settingsForm.payment_method_label.trim(),
-        payment_receiver_number: settingsForm.payment_receiver_number.trim(),
-        support_whatsapp_number: settingsForm.support_whatsapp_number.replace(/\D/g, ''),
-        support_email: settingsForm.support_email.trim(),
-      };
-
       const { data, error } = await supabase
         .from('platform_settings')
         .update(payload)
@@ -378,6 +377,37 @@ export function AdminPage() {
     }
   };
 
+  const handleSaveSettings = (e: FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin) return;
+    const payload = {
+      free_trial_days: Math.max(0, Math.floor(Number(settingsForm.free_trial_days) || 0)),
+      monthly_price_bdt: Math.max(0, Number(settingsForm.monthly_price_bdt) || 0),
+      yearly_price_bdt: Math.max(0, Number(settingsForm.yearly_price_bdt) || 0),
+      payment_method_label: settingsForm.payment_method_label.trim(),
+      payment_receiver_number: settingsForm.payment_receiver_number.trim(),
+      support_whatsapp_number: settingsForm.support_whatsapp_number.replace(/\D/g, ''),
+      support_email: settingsForm.support_email.trim(),
+    };
+
+    setConfirmAction({
+      tone: 'warning',
+      title: 'প্ল্যাটফর্ম সেটিংস পরিবর্তন নিশ্চিত করুন',
+      message:
+        'আপনি কি নিশ্চিত যে নতুন মূল্য, ফ্রি ট্রায়াল ও পেমেন্ট রিসিভার তথ্য সংরক্ষণ করতে চান? সংরক্ষণ করলে সাথে সাথে সব ব্যবহারকারীর চেকআউট ও সাইন-আপে কার্যকর হবে।',
+      details: [
+        { label: 'Free Trial', value: `${payload.free_trial_days} দিন`, mono: true },
+        { label: 'Monthly Price', value: `৳ ${payload.monthly_price_bdt}`, mono: true },
+        { label: 'Yearly Price', value: `৳ ${payload.yearly_price_bdt}`, mono: true },
+        { label: 'Payment Method', value: payload.payment_method_label },
+        { label: 'Receiver Number', value: payload.payment_receiver_number, mono: true },
+        { label: 'WhatsApp / Email', value: `${payload.support_whatsapp_number} · ${payload.support_email}` },
+      ],
+      confirmLabel: 'সেটিংস সেভ নিশ্চিত করুন',
+      onConfirm: () => executeSaveSettings(payload),
+    });
+  };
+
   // Tab 2: Approve / Reject Payments (Super Admin only)
   const handleCopyTrx = async (trxId: string) => {
     try {
@@ -389,7 +419,7 @@ export function AdminPage() {
     }
   };
 
-  const handleApprovePayment = async (req: AdminPaymentRequest) => {
+  const executeApprovePayment = async (req: AdminPaymentRequest) => {
     if (!isSuperAdmin) return;
     setProcessingPaymentId(req.id);
     try {
@@ -413,31 +443,68 @@ export function AdminPage() {
     }
   };
 
-  const handleConfirmRejectPayment = async () => {
-    if (!rejectTarget || !isSuperAdmin) return;
-    setProcessingPaymentId(rejectTarget.id);
+  const requestApprovePayment = (req: AdminPaymentRequest) => {
+    if (!isSuperAdmin) return;
+    setConfirmAction({
+      tone: 'primary',
+      title: 'পেমেন্ট অ্যাপ্রুভ নিশ্চিত করুন (Approve Payment)',
+      message:
+        'আপনি কি নিশ্চিতভাবে এই পেমেন্ট রিকোয়েস্টটি অ্যাপ্রুভ করতে চান? নিশ্চিত করলে ইউজারের সাবস্ক্রিপশন স্বয়ংক্রিয়ভাবে চালু হয়ে যাবে।',
+      details: [
+        { label: 'User Email', value: req.user_email },
+        { label: 'Sender Number', value: req.sender_number, mono: true },
+        { label: 'Transaction ID', value: req.trx_id, mono: true },
+        { label: 'Plan Duration', value: `${req.plan_months} মাস (+${req.plan_months * 30} দিন)`, mono: true },
+        { label: 'Net Amount', value: `৳ ${req.final_amount_bdt}`, mono: true },
+      ],
+      confirmLabel: 'অ্যাপ্রুভ নিশ্চিত করুন',
+      onConfirm: () => executeApprovePayment(req),
+    });
+  };
+
+  const executeRejectPayment = async (req: AdminPaymentRequest, note: string) => {
+    if (!isSuperAdmin) return;
+    setProcessingPaymentId(req.id);
     try {
       const { error } = await supabase
         .from('payment_requests')
         .update({
           status: 'rejected',
           resolved_at: new Date().toISOString(),
-          admin_note: rejectNote.trim() || null,
+          admin_note: note.trim() || null,
         })
-        .eq('id', rejectTarget.id);
+        .eq('id', req.id);
 
       if (error) {
         showToast('error', `বাতিল করা যায়নি: ${error.message}`);
         return;
       }
 
-      showToast('success', `TrxID ${rejectTarget.trx_id} বাতিল (Rejected) করা হয়েছে।`);
-      setRejectTarget(null);
-      setRejectNote('');
+      showToast('success', `TrxID ${req.trx_id} বাতিল (Rejected) করা হয়েছে।`);
       await loadAdminData();
     } finally {
       setProcessingPaymentId(null);
     }
+  };
+
+  const requestRejectPayment = (req: AdminPaymentRequest) => {
+    if (!isSuperAdmin) return;
+    setConfirmAction({
+      tone: 'danger',
+      title: 'পেমেন্ট রিকোয়েস্ট বাতিল (Reject) করুন',
+      message:
+        'আপনি কি নিশ্চিত যে এই পেমেন্ট রিকোয়েস্টটি বাতিল (Reject) করতে চান? চাইলে নিচে বাতিলের কারণ উল্লেখ করতে পারেন।',
+      details: [
+        { label: 'User Email', value: req.user_email },
+        { label: 'Sender Number', value: req.sender_number, mono: true },
+        { label: 'Transaction ID', value: req.trx_id, mono: true },
+        { label: 'Net Amount', value: `৳ ${req.final_amount_bdt}`, mono: true },
+      ],
+      noteLabel: 'বাতিলের কারণ (ঐচ্ছিক Admin Note)',
+      notePlaceholder: 'যেমন: TrxID পাওয়া যায়নি বা টাকা কম পাঠানো হয়েছে...',
+      confirmLabel: 'Reject নিশ্চিত করুন',
+      onConfirm: (note) => executeRejectPayment(req, note),
+    });
   };
 
   // Tab 3: Promo Coupons (Super Admin only)
@@ -494,7 +561,7 @@ export function AdminPage() {
     }
   };
 
-  const handleToggleCouponActive = async (coupon: PromoCouponRecord) => {
+  const executeToggleCouponActive = async (coupon: PromoCouponRecord) => {
     if (!isSuperAdmin) return;
     setBusyCouponId(coupon.id);
     try {
@@ -519,7 +586,24 @@ export function AdminPage() {
     }
   };
 
-  const handleDeleteCoupon = async (coupon: PromoCouponRecord) => {
+  const requestToggleCouponActive = (coupon: PromoCouponRecord) => {
+    if (!isSuperAdmin) return;
+    const nextStatusLabel = !coupon.is_active ? 'সক্রিয় (Active)' : 'নিষ্ক্রিয় (Inactive)';
+    setConfirmAction({
+      tone: 'warning',
+      title: 'প্রোমো কুপন স্ট্যাটাস পরিবর্তন',
+      message: `আপনি কি কুপন ${coupon.code}-কে ${nextStatusLabel} করতে চান?`,
+      details: [
+        { label: 'Coupon Code', value: coupon.code, mono: true },
+        { label: 'Discount', value: `-${coupon.discount_percent}%`, mono: true },
+        { label: 'New Status', value: nextStatusLabel },
+      ],
+      confirmLabel: 'স্ট্যাটাস পরিবর্তন নিশ্চিত করুন',
+      onConfirm: () => executeToggleCouponActive(coupon),
+    });
+  };
+
+  const executeDeleteCoupon = async (coupon: PromoCouponRecord) => {
     if (!isSuperAdmin) return;
     setBusyCouponId(coupon.id);
     try {
@@ -535,17 +619,36 @@ export function AdminPage() {
     }
   };
 
+  const requestDeleteCoupon = (coupon: PromoCouponRecord) => {
+    if (!isSuperAdmin) return;
+    setConfirmAction({
+      tone: 'danger',
+      title: 'প্রোমো কুপন ডিলিট নিশ্চিতকরণ',
+      message: `আপনি কি নিশ্চিতভাবে কুপন ${coupon.code} স্থায়ীভাবে মুছে ফেলতে চান? এটি আর পুনরুদ্ধার করা যাবে না।`,
+      details: [
+        { label: 'Coupon Code', value: coupon.code, mono: true },
+        { label: 'Discount', value: `-${coupon.discount_percent}%`, mono: true },
+        {
+          label: 'Usage',
+          value: `${coupon.used_count} / ${coupon.max_uses === null ? '∞' : coupon.max_uses}`,
+          mono: true,
+        },
+      ],
+      confirmLabel: 'হ্যাঁ, ডিলিট করুন',
+      onConfirm: () => executeDeleteCoupon(coupon),
+    });
+  };
+
   // Tab 4: User Day Adjustments, Grant Free Access, Role Toggle & Delete
-  const handleAdjustUserDays = async (targetUser: UserProfile, deltaDays: number) => {
-    if (!Number.isFinite(deltaDays) || deltaDays === 0) return;
+  const executeAdjustUserDays = async (
+    targetUser: UserProfile,
+    deltaDays: number,
+    nextIso: string,
+    nextMs: number
+  ) => {
     setBusyUserId(targetUser.id);
     try {
       const nowMs = Date.now();
-      const subMs = targetUser.subscription_ends_at ? Date.parse(targetUser.subscription_ends_at) : 0;
-      const baseMs = Number.isFinite(subMs) && subMs > nowMs ? subMs : nowMs;
-      const nextMs = baseMs + deltaDays * 86_400_000;
-      const nextIso = new Date(nextMs).toISOString();
-
       const updateFields: Partial<UserProfile> = {
         subscription_ends_at: nextIso,
       };
@@ -574,6 +677,38 @@ export function AdminPage() {
     }
   };
 
+  const requestAdjustUserDays = (targetUser: UserProfile, deltaDays: number) => {
+    if (!Number.isFinite(deltaDays) || deltaDays === 0) {
+      showToast('error', 'সঠিক দিন সংখ্যা লিখুন (০ ব্যতীত)।');
+      return;
+    }
+    const cleanDays = Math.trunc(deltaDays);
+    if (cleanDays === 0) return;
+
+    const nowMs = Date.now();
+    const subMs = targetUser.subscription_ends_at ? Date.parse(targetUser.subscription_ends_at) : 0;
+    const baseMs = Number.isFinite(subMs) && subMs > nowMs ? subMs : nowMs;
+    const nextMs = baseMs + cleanDays * 86_400_000;
+    const nextIso = new Date(nextMs).toISOString();
+
+    setConfirmAction({
+      tone: cleanDays < 0 ? 'danger' : 'primary',
+      title:
+        cleanDays > 0
+          ? `সাবস্ক্রিপশন +${cleanDays} দিন বাড়ানো নিশ্চিত করুন`
+          : `সাবস্ক্রিপশন ${cleanDays} দিন কমানো নিশ্চিত করুন`,
+      message: `আপনি কি নিশ্চিত যে এই ব্যবহারকারীর সাবস্ক্রিপশন মেয়াদ ${cleanDays > 0 ? `+${cleanDays}` : cleanDays} দিন পরিবর্তন করতে চান?`,
+      details: [
+        { label: 'Full Name', value: targetUser.full_name || '—' },
+        { label: 'Email', value: targetUser.email },
+        { label: 'Adjustment', value: `${cleanDays > 0 ? `+${cleanDays}` : cleanDays} দিন`, mono: true },
+        { label: 'New Expiry Date', value: formatBstDate(nextIso), mono: true },
+      ],
+      confirmLabel: 'নিশ্চিত করুন (Confirm)',
+      onConfirm: () => executeAdjustUserDays(targetUser, cleanDays, nextIso, nextMs),
+    });
+  };
+
   const handleOpenGrantModal = (targetUser: UserProfile) => {
     setGrantUser(targetUser);
     setGrantField('trial_ends_at');
@@ -584,22 +719,17 @@ export function AdminPage() {
     setGrantExpiryInput(toLocalDateTimeInputValue(new Date(Date.now() + days * 86_400_000)));
   };
 
-  const handleConfirmGrantAccess = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!grantUser) return;
-    const parsed = new Date(grantExpiryInput);
-    if (Number.isNaN(parsed.getTime())) {
-      showToast('error', 'সঠিক মেয়াদ উত্তীর্ণের তারিখ ও সময় নির্বাচন করুন।');
-      return;
-    }
-
-    setBusyUserId(grantUser.id);
+  const executeGrantAccess = async (
+    targetUser: UserProfile,
+    field: 'trial_ends_at' | 'subscription_ends_at',
+    targetIso: string
+  ) => {
+    setBusyUserId(targetUser.id);
     try {
-      const targetIso = parsed.toISOString();
       const { error } = await supabase
         .from('user_profiles')
-        .update({ [grantField]: targetIso })
-        .eq('id', grantUser.id);
+        .update({ [field]: targetIso })
+        .eq('id', targetUser.id);
 
       if (error) {
         showToast('error', `ফ্রি অ্যাক্সেস প্রদান করা যায়নি: ${error.message}`);
@@ -608,7 +738,7 @@ export function AdminPage() {
 
       showToast(
         'success',
-        `${grantUser.email}-কে ${formatBstDate(targetIso)} পর্যন্ত ফুল অ্যাক্সেস দেওয়া হয়েছে।`
+        `${targetUser.email}-কে ${formatBstDate(targetIso)} পর্যন্ত ফুল অ্যাক্সেস দেওয়া হয়েছে।`
       );
       setGrantUser(null);
       await Promise.all([loadAdminData(), refreshProfile()]);
@@ -617,7 +747,38 @@ export function AdminPage() {
     }
   };
 
-  const handleRevokeUserAccess = async (targetUser: UserProfile) => {
+  const handleConfirmGrantAccess = (e: FormEvent) => {
+    e.preventDefault();
+    if (!grantUser) return;
+    const parsed = new Date(grantExpiryInput);
+    if (Number.isNaN(parsed.getTime())) {
+      showToast('error', 'সঠিক মেয়াদ উত্তীর্ণের তারিখ ও সময় নির্বাচন করুন।');
+      return;
+    }
+    const targetUser = grantUser;
+    const targetField = grantField;
+    const targetIso = parsed.toISOString();
+
+    setConfirmAction({
+      tone: 'primary',
+      title: 'ফ্রি অ্যাক্সেস প্রদান নিশ্চিত করুন (Grant Access)',
+      message:
+        'নির্ধারিত তারিখ ও সময় পর্যন্ত এই ব্যবহারকারীর ফুল প্রিমিয়াম অ্যাক্সেস চালু হবে এবং সময় শেষে স্বয়ংক্রিয়ভাবে বন্ধ হবে।',
+      details: [
+        { label: 'Full Name', value: targetUser.full_name || '—' },
+        { label: 'Email', value: targetUser.email },
+        {
+          label: 'Target Field',
+          value: targetField === 'trial_ends_at' ? 'Free Trial (trial_ends_at)' : 'Pro Access (subscription_ends_at)',
+        },
+        { label: 'New Expiry Date', value: formatBstDate(targetIso), mono: true },
+      ],
+      confirmLabel: 'অ্যাক্সেস চালু নিশ্চিত করুন',
+      onConfirm: () => executeGrantAccess(targetUser, targetField, targetIso),
+    });
+  };
+
+  const executeRevokeUserAccess = async (targetUser: UserProfile) => {
     setBusyUserId(targetUser.id);
     try {
       const pastIso = new Date(Date.now() - 1000).toISOString();
@@ -641,7 +802,62 @@ export function AdminPage() {
     }
   };
 
-  const handleConfirmRoleUpdate = async () => {
+  const requestRevokeUserAccess = (targetUser: UserProfile) => {
+    const rem = computeUserRemainingDays(targetUser, Date.now());
+    setConfirmAction({
+      tone: 'danger',
+      title: 'সাবস্ক্রিপশন ও ট্রায়াল রিসেট সতর্কতা (Reset Access)',
+      message: `আপনি কি নিশ্চিত যে এই ইউজারের (${targetUser.email}) সাবস্ক্রিপশন ও ট্রায়াল মেয়াদ রিসেট (0 দিন) করতে চান? নিশ্চিত করলে ইউজারের প্রিমিয়াম অ্যাক্সেস সাথে সাথে বন্ধ হয়ে যাবে।`,
+      details: [
+        { label: 'Full Name', value: targetUser.full_name || '—' },
+        { label: 'Email', value: targetUser.email },
+        {
+          label: 'Current Access',
+          value:
+            rem.kind === 'paid'
+              ? `${rem.days}d left (Paid)`
+              : rem.kind === 'trial'
+                ? `${rem.days}d trial`
+                : '0d expired',
+          mono: true,
+        },
+        { label: 'Result After Reset', value: '0 দিন (সব প্রো অ্যাক্সেস বন্ধ)', mono: true },
+      ],
+      confirmLabel: 'হ্যাঁ, রিসেট করুন',
+      onConfirm: () => executeRevokeUserAccess(targetUser),
+    });
+  };
+
+  const executeRoleUpdate = async (targetUser: UserProfile, newRole: UserRole) => {
+    if (!isSuperAdmin) return;
+    const isProtected = targetUser.email.trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
+    if (isProtected || targetUser.id === user.id) {
+      showToast('error', 'সুরক্ষিত ওনার বা নিজের রোল পরিবর্তন করা যাবে না।');
+      setRoleModalUser(null);
+      return;
+    }
+
+    setBusyUserId(targetUser.id);
+    try {
+      const { error } = await supabase
+        .from('user_profiles')
+        .update({ role: newRole })
+        .eq('id', targetUser.id);
+
+      if (error) {
+        showToast('error', `রোল আপডেট করা যায়নি: ${error.message}`);
+        return;
+      }
+
+      showToast('success', `${targetUser.email}-এর রোল এখন ${newRole}।`);
+      setRoleModalUser(null);
+      await loadAdminData();
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleConfirmRoleUpdate = () => {
     if (!roleModalUser || !isSuperAdmin) return;
     const isProtected = roleModalUser.email.trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
     if (isProtected || roleModalUser.id === user.id) {
@@ -650,53 +866,69 @@ export function AdminPage() {
       return;
     }
 
-    setBusyUserId(roleModalUser.id);
-    try {
-      const { error } = await supabase
-        .from('user_profiles')
-        .update({ role: selectedNewRole })
-        .eq('id', roleModalUser.id);
-
-      if (error) {
-        showToast('error', `রোল আপডেট করা যায়নি: ${error.message}`);
-        return;
-      }
-
-      showToast('success', `${roleModalUser.email}-এর রোল এখন ${selectedNewRole}।`);
-      setRoleModalUser(null);
-      await loadAdminData();
-    } finally {
-      setBusyUserId(null);
-    }
+    const targetUser = roleModalUser;
+    const nextRole = selectedNewRole;
+    setConfirmAction({
+      tone: 'warning',
+      title: 'ইউজার রোল পরিবর্তন নিশ্চিত করুন (Change Role)',
+      message: `আপনি কি নিশ্চিতভাবে ${targetUser.email}-এর রোল "${targetUser.role}" থেকে "${nextRole}"-এ পরিবর্তন করতে চান?`,
+      details: [
+        { label: 'Full Name', value: targetUser.full_name || '—' },
+        { label: 'Email', value: targetUser.email },
+        { label: 'Current Role', value: targetUser.role, mono: true },
+        { label: 'New Role', value: nextRole, mono: true },
+      ],
+      confirmLabel: 'রোল পরিবর্তন নিশ্চিত করুন',
+      onConfirm: () => executeRoleUpdate(targetUser, nextRole),
+    });
   };
 
-  const handleConfirmDeleteUser = async () => {
-    if (!deleteConfirmUser || !isSuperAdmin) return;
-    const isProtected = deleteConfirmUser.email.trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
-    if (isProtected || deleteConfirmUser.id === user.id) {
+  const executeDeleteUser = async (targetUser: UserProfile) => {
+    if (!isSuperAdmin) return;
+    const isProtected = targetUser.email.trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
+    if (isProtected || targetUser.id === user.id) {
       showToast('error', 'সুরক্ষিত ওনার বা নিজের অ্যাকাউন্ট ডিলিট করা যাবে না।');
-      setDeleteConfirmUser(null);
       return;
     }
 
-    setBusyUserId(deleteConfirmUser.id);
+    setBusyUserId(targetUser.id);
     try {
       const { error } = await supabase
         .from('user_profiles')
         .delete()
-        .eq('id', deleteConfirmUser.id);
+        .eq('id', targetUser.id);
 
       if (error) {
         showToast('error', `ব্যবহারকারী ডিলিট করা যায়নি: ${error.message}`);
         return;
       }
 
-      showToast('success', `${deleteConfirmUser.email}-এর প্রোফাইল ডিলিট করা হয়েছে।`);
-      setDeleteConfirmUser(null);
+      showToast('success', `${targetUser.email}-এর প্রোফাইল ডিলিট করা হয়েছে।`);
       await loadAdminData();
     } finally {
       setBusyUserId(null);
     }
+  };
+
+  const requestDeleteUser = (targetUser: UserProfile) => {
+    if (!isSuperAdmin) return;
+    const isProtected = targetUser.email.trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
+    if (isProtected || targetUser.id === user.id) {
+      showToast('error', 'সুরক্ষিত ওনার বা নিজের অ্যাকাউন্ট ডিলিট করা যাবে না।');
+      return;
+    }
+    setConfirmAction({
+      tone: 'danger',
+      title: 'ব্যবহারকারী ডিলিট নিশ্চিতকরণ (Delete User)',
+      message: `আপনি কি নিশ্চিতভাবে ${targetUser.email}-এর প্রোফাইল ও সংশ্লিষ্ট ওয়াচলিস্ট/পেমেন্ট রেকর্ড স্থায়ীভাবে ডিলিট করতে চান?`,
+      details: [
+        { label: 'Full Name', value: targetUser.full_name || '—' },
+        { label: 'Email', value: targetUser.email },
+        { label: 'Role', value: targetUser.role, mono: true },
+      ],
+      confirmLabel: 'হ্যাঁ, ডিলিট করুন',
+      onConfirm: () => executeDeleteUser(targetUser),
+    });
   };
 
   return (
@@ -1210,7 +1442,7 @@ export function AdminPage() {
                                   <button
                                     type="button"
                                     disabled={isBusy}
-                                    onClick={() => void handleApprovePayment(req)}
+                                    onClick={() => requestApprovePayment(req)}
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer"
                                   >
                                     {isBusy ? (
@@ -1223,10 +1455,7 @@ export function AdminPage() {
                                   <button
                                     type="button"
                                     disabled={isBusy}
-                                    onClick={() => {
-                                      setRejectTarget(req);
-                                      setRejectNote('');
-                                    }}
+                                    onClick={() => requestRejectPayment(req)}
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 text-[11px] font-bold cursor-pointer"
                                   >
                                     <XCircle className="w-3 h-3" />
@@ -1388,7 +1617,7 @@ export function AdminPage() {
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handleToggleCouponActive(c)}
+                              onClick={() => requestToggleCouponActive(c)}
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${
                                 c.is_active
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
@@ -1407,7 +1636,7 @@ export function AdminPage() {
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handleDeleteCoupon(c)}
+                              onClick={() => requestDeleteCoupon(c)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -1548,7 +1777,7 @@ export function AdminPage() {
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handleAdjustUserDays(u, 7)}
+                              onClick={() => requestAdjustUserDays(u, 7)}
                               className="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold cursor-pointer"
                             >
                               +7d
@@ -1556,7 +1785,7 @@ export function AdminPage() {
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handleAdjustUserDays(u, 30)}
+                              onClick={() => requestAdjustUserDays(u, 30)}
                               className="px-2 py-1 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-bold cursor-pointer"
                             >
                               +30d
@@ -1578,7 +1807,7 @@ export function AdminPage() {
                               <button
                                 type="button"
                                 disabled={isBusy || !customVal.trim()}
-                                onClick={() => void handleAdjustUserDays(u, Number(customVal))}
+                                onClick={() => requestAdjustUserDays(u, Number(customVal))}
                                 className="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white text-[10px] font-bold cursor-pointer"
                               >
                                 Set
@@ -1588,7 +1817,7 @@ export function AdminPage() {
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handleRevokeUserAccess(u)}
+                              onClick={() => requestRevokeUserAccess(u)}
                               title="Revoke / Reset Access"
                               className="px-2 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer"
                             >
@@ -1611,7 +1840,7 @@ export function AdminPage() {
                                 <button
                                   type="button"
                                   disabled={isBusy}
-                                  onClick={() => setDeleteConfirmUser(u)}
+                                  onClick={() => requestDeleteUser(u)}
                                   title="Delete User Profile"
                                   className="p-1 rounded-md border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 cursor-pointer"
                                 >
@@ -1727,57 +1956,6 @@ export function AdminPage() {
         </div>
       )}
 
-      {/* Reject Payment Confirmation Modal */}
-      {rejectTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <h3 className="text-base font-bold text-slate-900">
-                পেমেন্ট রিকোয়েস্ট বাতিল (Reject) করুন
-              </h3>
-              <button
-                type="button"
-                onClick={() => setRejectTarget(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              TrxID <strong className="font-mono-num text-slate-900">{rejectTarget.trx_id}</strong> ({rejectTarget.user_email}) বাতিল করতে চাইলে নিচে ঐচ্ছিক কারণ লিখুন:
-            </p>
-            <textarea
-              rows={3}
-              value={rejectNote}
-              onChange={(e) => setRejectNote(e.target.value)}
-              placeholder="যেমন: TrxID পাওয়া যায়নি বা টাকা কম পাঠানো হয়েছে..."
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 outline-none focus:border-rose-600 focus:bg-white"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setRejectTarget(null)}
-                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                ফিরে যান
-              </button>
-              <button
-                type="button"
-                disabled={processingPaymentId === rejectTarget.id}
-                onClick={() => void handleConfirmRejectPayment()}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
-              >
-                {processingPaymentId === rejectTarget.id ? 'বাতিল হচ্ছে...' : 'Reject নিশ্চিত করুন'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Role Management Modal (Super Admin only) */}
       {roleModalUser && isSuperAdmin && (
         <div
@@ -1812,7 +1990,7 @@ export function AdminPage() {
               <button
                 type="button"
                 disabled={busyUserId === roleModalUser.id}
-                onClick={() => void handleConfirmRoleUpdate()}
+                onClick={handleConfirmRoleUpdate}
                 className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
               >
                 রোল সেভ করুন
@@ -1822,40 +2000,11 @@ export function AdminPage() {
         </div>
       )}
 
-      {/* Delete User Confirmation Modal (Super Admin only) */}
-      {deleteConfirmUser && isSuperAdmin && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
-            <h3 className="text-base font-bold text-rose-700">
-              ব্যবহারকারী ডিলিট নিশ্চিতকরণ
-            </h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              আপনি কি নিশ্চিতভাবে <strong className="text-slate-900">{deleteConfirmUser.email}</strong>-এর প্রোফাইল ও সংশ্লিষ্ট ওয়াচলিস্ট/পেমেন্ট রেকর্ড ডিলিট করতে চান?
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDeleteConfirmUser(null)}
-                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                বাতিল
-              </button>
-              <button
-                type="button"
-                disabled={busyUserId === deleteConfirmUser.id}
-                onClick={() => void handleConfirmDeleteUser()}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
-              >
-                হ্যাঁ, ডিলিট করুন
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Unified Bilingual Confirmation Modal across all state-changing & destructive actions */}
+      <ConfirmActionModal
+        config={confirmAction}
+        onClose={() => setConfirmAction(null)}
+      />
     </main>
   );
 }
