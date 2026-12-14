@@ -9,4 +9,5 @@ backend/daily_picks_cache.json
 backend/free_quota_store.json
 cpanel_php/config.php
 cpanel_php/quota_store/
+cpanel_bridge/auto_approve_pending.php
 .DS_Store

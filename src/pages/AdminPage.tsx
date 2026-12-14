@@ -433,6 +433,18 @@ export function AdminPage() {
         return;
       }
 
+      // Non-blocking sync back to payment.skillproof.top so manually approved TrxID is marked claimed
+      void fetch(
+        `https://payment.skillproof.top/verify_stock_payment.php?verify=${encodeURIComponent(
+          req.trx_id
+        )}&sender=${encodeURIComponent(req.sender_number)}&claim=1`,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+        }
+      ).catch(() => {});
+
       showToast(
         'success',
         `TrxID ${req.trx_id} অনুমোদিত হয়েছে এবং ${req.user_email}-এর মেয়াদ +${req.plan_months * 30} দিন বাড়ানো হয়েছে।`
