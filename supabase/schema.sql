@@ -209,8 +209,10 @@ set search_path = public
 as $$
 declare
   v_jwt_role text;
+  v_bypass_protection boolean;
 begin
   v_jwt_role := coalesce(current_setting('request.jwt.claim.role', true), '');
+  v_bypass_protection := coalesce(current_setting('app.bypass_profile_protection', true), '') = 'true';
 
   if tg_op = 'DELETE' then
     if lower(trim(coalesce(old.email, ''))) = 'mukituislamnishat@gmail.com' then
@@ -225,6 +227,11 @@ begin
       raise exception 'Protected owner account cannot be demoted from super_admin';
     end if;
     new.email := old.email;
+  end if;
+
+  -- Trusted server-side SECURITY DEFINER RPCs set transaction-local bypass flag
+  if v_bypass_protection then
+    return new;
   end if;
 
   -- Regular users cannot self-escalate role or expiry timestamps

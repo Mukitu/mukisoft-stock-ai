@@ -1524,7 +1524,11 @@ export function AdminPage() {
                           >
                             <Calendar className="w-3 h-3" />
                             <span>
-                              {rem.days}d ({rem.kind})
+                              {rem.kind === 'paid'
+                                ? `${rem.days}d left`
+                                : rem.kind === 'trial'
+                                  ? `${rem.days}d trial`
+                                  : '0d expired'}
                             </span>
                           </span>
                         </td>

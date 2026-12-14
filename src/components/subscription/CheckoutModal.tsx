@@ -398,13 +398,31 @@ export function CheckoutModal({
           );
 
           if (!rpcErr) {
-            approvedEndsAt =
+            let resolvedEndsAt =
               rpcData && typeof rpcData === 'object' && 'subscription_ends_at' in rpcData
-                ? String((rpcData as { subscription_ends_at?: string }).subscription_ends_at || '')
-                : null;
-            await refreshProfile();
-            matchedAndApproved = true;
-            break;
+                ? String((rpcData as { subscription_ends_at?: string | null }).subscription_ends_at || '').trim()
+                : '';
+
+            if (!resolvedEndsAt) {
+              const { data: freshProfile } = await supabase
+                .from('user_profiles')
+                .select('subscription_ends_at')
+                .eq('id', user.id)
+                .maybeSingle();
+              if (freshProfile && typeof freshProfile === 'object' && 'subscription_ends_at' in freshProfile) {
+                resolvedEndsAt = String(
+                  (freshProfile as { subscription_ends_at?: string | null }).subscription_ends_at || ''
+                ).trim();
+              }
+            }
+
+            const endsAtMs = resolvedEndsAt ? Date.parse(resolvedEndsAt) : 0;
+            if (Number.isFinite(endsAtMs) && endsAtMs > Date.now()) {
+              approvedEndsAt = resolvedEndsAt;
+              await refreshProfile();
+              matchedAndApproved = true;
+              break;
+            }
           }
         }
 

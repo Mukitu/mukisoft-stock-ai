@@ -92,12 +92,19 @@ begin
     where upper(code) = upper(trim(v_req.coupon_code));
   end if;
 
+  -- Allow this trusted RPC transaction to update subscription_ends_at
+  perform set_config('app.bypass_profile_protection', 'true', true);
+
   update public.user_profiles
   set subscription_ends_at =
     greatest(coalesce(subscription_ends_at, now()), now())
     + make_interval(days => greatest(1, v_req.plan_months) * 30)
   where id = v_req.user_id
   returning subscription_ends_at into v_new_sub_ends_at;
+
+  if not found then
+    raise exception 'User profile % not found for payment request %', v_req.user_id, p_request_id;
+  end if;
 
   return jsonb_build_object(
     'request_id', v_req.id,

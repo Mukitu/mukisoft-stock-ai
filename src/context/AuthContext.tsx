@@ -268,6 +268,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           filter: `id=eq.${userId}`,
         },
         (payload) => {
+          setNowTick(Date.now());
           if (payload.new && typeof payload.new === 'object' && 'id' in payload.new) {
             setProfile(payload.new as UserProfile);
           } else {
