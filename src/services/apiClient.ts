@@ -1258,14 +1258,6 @@ export async function resolveWatchlistTickerMetrics(
   };
 }
 
-export interface PaymentClaimPayload {
-  sender_number: string;
-  trx_id: string;
-  plan_months: number;
-  coupon_code?: string;
-  consent_accepted: boolean;
-}
-
 export interface PaymentClaimResponse {
   status: 'approved' | 'pending';
   request_id: string;
@@ -1281,50 +1273,101 @@ export interface PaymentClaimResponse {
   support_email: string;
 }
 
-export class PaymentEndpointUnavailableError extends Error {
-  constructor() {
-    super('Payment verification endpoint is temporarily unavailable');
-    this.name = 'PaymentEndpointUnavailableError';
-  }
+export interface CpanelGatewayVerifyResult {
+  verified: boolean;
+  amount: number;
+  gatewayReachable: boolean;
+  raw?: Record<string, unknown>;
 }
 
-export async function submitPaymentClaim(
-  payload: PaymentClaimPayload,
-  accessToken: string
-): Promise<PaymentClaimResponse> {
-  let res: Response;
-  try {
-    res = await fetchFromApiWithFallback(
-      '/api/payments/submit-claim',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+const CPANEL_GATEWAY_ENDPOINTS = [
+  'https://payment.skillproof.top/index.php',
+  'https://payment.skillproof.top/verify_stock_payment.php',
+] as const;
+
+function parseCpanelGatewayPayload(
+  data: Record<string, unknown>,
+  expectedAmount: number
+): CpanelGatewayVerifyResult {
+  const rawStatus = String(data.status ?? '').trim().toLowerCase();
+  const isExplicitFailure =
+    data.verified === false ||
+    data.success === false ||
+    rawStatus === 'not_found' ||
+    rawStatus === 'failed' ||
+    rawStatus === 'rejected' ||
+    rawStatus === 'error' ||
+    rawStatus === 'invalid';
+
+  const isPositiveMatch =
+    !isExplicitFailure &&
+    (rawStatus === 'verified' ||
+      data.verified === true ||
+      data.success === true ||
+      data.claimed === true);
+
+  const rawAmount = data.amount ?? data.received_amount ?? data.paid_amount ?? 0;
+  const amountNum = Number(String(rawAmount).replace(/,/g, '').trim());
+  const safeAmount = Number.isFinite(amountNum) ? amountNum : 0;
+
+  return {
+    verified: Boolean(isPositiveMatch && safeAmount >= expectedAmount),
+    amount: safeAmount,
+    gatewayReachable: true,
+    raw: data,
+  };
+}
+
+/**
+ * Verifies a Send Money transaction directly against the cPanel PHP gateway
+ * (https://payment.skillproof.top/index.php) with automatic fallback to
+ * verify_stock_payment.php if CORS blocks direct index.php requests.
+ */
+export async function verifyDirectCpanelGateway(params: {
+  trxId: string;
+  senderNumber: string;
+  expectedAmount: number;
+}): Promise<CpanelGatewayVerifyResult> {
+  const cleanTrx = params.trxId.trim().toUpperCase();
+  const cleanSender = params.senderNumber.trim();
+  const query = `verify=${encodeURIComponent(cleanTrx)}&sender=${encodeURIComponent(
+    cleanSender
+  )}&claim=1`;
+
+  for (const baseUrl of CPANEL_GATEWAY_ENDPOINTS) {
+    try {
+      const res = await fetchWithTimeout(
+        `${baseUrl}?${query}`,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
         },
-        body: JSON.stringify(payload),
-      },
-      15_000
-    );
-  } catch {
-    throw new PaymentEndpointUnavailableError();
+        10_000
+      );
+
+      if (!res.ok) continue;
+      const text = await res.text();
+      const cleanedText = text.replace(/^\uFEFF/, '').trim();
+      if (!cleanedText) continue;
+
+      const parsed = JSON.parse(cleanedText) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parseCpanelGatewayPayload(
+          parsed as Record<string, unknown>,
+          params.expectedAmount
+        );
+      }
+    } catch {
+      // Try next endpoint (e.g., CORS-enabled verify_stock_payment.php bridge)
+    }
   }
 
-  if (res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504) {
-    throw new PaymentEndpointUnavailableError();
-  }
-
-  const data = await res.json().catch(() => null);
-  if (!res.ok) {
-    const detail =
-      data && typeof data.detail === 'string' && data.detail.trim()
-        ? data.detail
-        : 'পেমেন্ট রিকোয়েস্ট সাবমিট করা সম্ভব হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।';
-    throw new Error(detail);
-  }
-
-  return data as PaymentClaimResponse;
+  return {
+    verified: false,
+    amount: 0,
+    gatewayReachable: false,
+  };
 }
 
 export async function submitContactMessage(payload: {

@@ -25,8 +25,7 @@ import {
 } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabaseClient';
 import {
-  PaymentEndpointUnavailableError,
-  submitPaymentClaim,
+  verifyDirectCpanelGateway,
   type PaymentClaimResponse,
 } from '../../services/apiClient';
 import { AuthCard } from '../auth/AuthCard';
@@ -278,79 +277,115 @@ export function CheckoutModal({
 
     setSubmitting(true);
     try {
-      const res = await submitPaymentClaim(
-        {
-          sender_number: normalizedSender,
-          trx_id: cleanTrx,
-          plan_months: planMonths,
-          coupon_code: appliedCoupon?.code,
-          consent_accepted: consentAgreed,
-        },
-        session.access_token
-      );
-      setClaimResult(res);
-      if (res.status === 'approved') {
-        await refreshProfile();
-      }
-      onPaymentSuccess?.();
-    } catch (err) {
-      if (err instanceof PaymentEndpointUnavailableError) {
-        // Graceful fallback if remote Render backend hasn't deployed Phase 2 yet
+      // 1. Check duplicate trx_id in Supabase public.payment_requests
+      let isDuplicate = false;
+      const { data: dupRpc, error: dupRpcErr } = await supabase.rpc('check_trx_id_exists', {
+        p_trx_id: cleanTrx,
+      });
+
+      if (!dupRpcErr && typeof dupRpc === 'boolean') {
+        isDuplicate = dupRpc;
+      } else {
         const { data: existingDup } = await supabase
           .from('payment_requests')
           .select('id')
           .eq('trx_id', cleanTrx)
           .maybeSingle();
+        isDuplicate = Boolean(existingDup);
+      }
 
-        if (existingDup) {
-          setSubmitError('এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে।');
-          return;
-        }
-
-        const { data: inserted, error: insertErr } = await supabase
-          .from('payment_requests')
-          .insert({
-            user_id: user.id,
-            user_email: user.email || '',
-            sender_number: normalizedSender,
-            trx_id: cleanTrx,
-            plan_months: planMonths,
-            base_amount_bdt: baseAmountBdt,
-            coupon_code: appliedCoupon?.code || null,
-            discount_amount_bdt: discountAmountBdt,
-            final_amount_bdt: finalAmountBdt,
-            status: 'pending',
-            verification_mode: 'auto',
-          })
-          .select('id')
-          .single();
-
-        if (insertErr) {
-          if (insertErr.code === '23505') {
-            setSubmitError('এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে।');
-          } else {
-            setSubmitError(insertErr.message || 'পেমেন্ট রিকোয়েস্ট জমা দিতে সমস্যা হয়েছে।');
-          }
-          return;
-        }
-
-        setClaimResult({
-          status: 'pending',
-          request_id: inserted?.id || '',
-          trx_id: cleanTrx,
-          sender_number: normalizedSender,
-          plan_months: planMonths,
-          base_amount_bdt: baseAmountBdt,
-          discount_amount_bdt: discountAmountBdt,
-          final_amount_bdt: finalAmountBdt,
-          coupon_code: appliedCoupon?.code || null,
-          support_whatsapp_number: effectiveSettings.support_whatsapp_number,
-          support_email: effectiveSettings.support_email,
-        });
-        onPaymentSuccess?.();
+      if (isDuplicate) {
+        setSubmitError('এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে');
         return;
       }
 
+      // 2. Insert new claim row into public.payment_requests as status = 'pending'
+      const { data: inserted, error: insertErr } = await supabase
+        .from('payment_requests')
+        .insert({
+          user_id: user.id,
+          user_email: user.email || '',
+          sender_number: normalizedSender,
+          trx_id: cleanTrx,
+          plan_months: planMonths,
+          base_amount_bdt: baseAmountBdt,
+          coupon_code: appliedCoupon?.code || null,
+          discount_amount_bdt: discountAmountBdt,
+          final_amount_bdt: finalAmountBdt,
+          status: 'pending',
+          verification_mode: 'auto',
+        })
+        .select('id')
+        .single();
+
+      if (insertErr) {
+        if (insertErr.code === '23505') {
+          setSubmitError('এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে');
+        } else {
+          setSubmitError(insertErr.message || 'পেমেন্ট রিকোয়েস্ট জমা দিতে সমস্যা হয়েছে।');
+        }
+        return;
+      }
+
+      const requestId = inserted?.id || '';
+
+      // 3. Verify directly against cPanel PHP gateway (https://payment.skillproof.top/index.php)
+      const gatewayResult = await verifyDirectCpanelGateway({
+        trxId: cleanTrx,
+        senderNumber: normalizedSender,
+        expectedAmount: finalAmountBdt,
+      });
+
+      // 4. If matched & verified (amount >= final_amount_bdt), approve atomically via RPC
+      if (gatewayResult.verified && requestId) {
+        const { data: rpcData, error: rpcErr } = await supabase.rpc(
+          'approve_verified_payment_request',
+          {
+            p_request_id: requestId,
+            p_mode: 'auto',
+          }
+        );
+
+        if (!rpcErr) {
+          await refreshProfile();
+          setClaimResult({
+            status: 'approved',
+            request_id: requestId,
+            trx_id: cleanTrx,
+            sender_number: normalizedSender,
+            plan_months: planMonths,
+            base_amount_bdt: baseAmountBdt,
+            discount_amount_bdt: discountAmountBdt,
+            final_amount_bdt: finalAmountBdt,
+            coupon_code: appliedCoupon?.code || null,
+            subscription_ends_at:
+              rpcData && typeof rpcData === 'object' && 'subscription_ends_at' in rpcData
+                ? String((rpcData as { subscription_ends_at?: string }).subscription_ends_at || '')
+                : null,
+            support_whatsapp_number: effectiveSettings.support_whatsapp_number,
+            support_email: effectiveSettings.support_email,
+          });
+          onPaymentSuccess?.();
+          return;
+        }
+      }
+
+      // 5. Not yet found or amount short -> keep row as 'pending' and show WhatsApp/Email fallback
+      setClaimResult({
+        status: 'pending',
+        request_id: requestId,
+        trx_id: cleanTrx,
+        sender_number: normalizedSender,
+        plan_months: planMonths,
+        base_amount_bdt: baseAmountBdt,
+        discount_amount_bdt: discountAmountBdt,
+        final_amount_bdt: finalAmountBdt,
+        coupon_code: appliedCoupon?.code || null,
+        support_whatsapp_number: effectiveSettings.support_whatsapp_number,
+        support_email: effectiveSettings.support_email,
+      });
+      onPaymentSuccess?.();
+    } catch (err) {
       setSubmitError(
         err instanceof Error ? err.message : 'পেমেন্ট সাবমিট করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।'
       );
