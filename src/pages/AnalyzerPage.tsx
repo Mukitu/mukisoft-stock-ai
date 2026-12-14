@@ -17,8 +17,9 @@ import { ReportExportFooter, ReportExportHeader } from '../components/common/Rep
 import { ReportExportMenu } from '../components/common/ReportExportMenu';
 import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
 import { WhatsAppReportBanner } from '../components/common/WhatsAppCommunity';
-import { FreeQuotaPaywallModal } from '../components/bdapps/FreeQuotaPaywallModal';
 import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
+import { WatchlistButton } from '../components/watchlist/WatchlistButton';
+import { useAuth } from '../context/AuthContext';
 import {
   DATA_UNAVAILABLE_BN,
   DataUnavailableError,
@@ -169,16 +170,15 @@ export function AnalyzerPage() {
   const [authorizedKey, setAuthorizedKey] = useState<string>('');
   const [isAuthorizingQuota, setIsAuthorizingQuota] = useState(false);
   const [quotaBlocked, setQuotaBlocked] = useState(false);
-  const [paywallOpen, setPaywallOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingBlockedAction | null>(null);
 
+  const { openUpgradeModal } = useAuth();
   const {
     isSubscribed,
     remaining,
     liveResetSeconds,
     authorizeSymbolAnalysis,
     canAnalyzeWithoutModal,
-    markSubscribed,
   } = useFreeQuota();
 
   const currentQueryKey = activeQuery.symbol
@@ -299,7 +299,7 @@ export function AnalyzerPage() {
         setAuthorizedKey('');
         setOverrideAnalysis(null);
         setPendingAction({ type: 'live', symbol: clean, exchange: exch });
-        setPaywallOpen(true);
+        openUpgradeModal(clean);
         return false;
       }
 
@@ -311,7 +311,7 @@ export function AnalyzerPage() {
           setAuthorizedKey('');
           setOverrideAnalysis(null);
           setPendingAction({ type: 'live', symbol: clean, exchange: exch });
-          setPaywallOpen(true);
+          openUpgradeModal(clean);
           return false;
         }
         setQuotaBlocked(false);
@@ -321,7 +321,7 @@ export function AnalyzerPage() {
         setIsAuthorizingQuota(false);
       }
     },
-    [authorizeSymbolAnalysis, canAnalyzeWithoutModal, isSubscribed]
+    [authorizeSymbolAnalysis, canAnalyzeWithoutModal, isSubscribed, openUpgradeModal]
   );
 
   // Authorize initial symbol or deep-link changes through server-enforced 24h quota
@@ -344,7 +344,7 @@ export function AnalyzerPage() {
         symbol: activeQuery.symbol,
         exchange: activeQuery.exchange,
       });
-      setPaywallOpen(true);
+      openUpgradeModal(activeQuery.symbol);
       return;
     }
     if (quotaBlocked) return;
@@ -357,13 +357,13 @@ export function AnalyzerPage() {
     quotaBlocked,
     canAnalyzeWithoutModal,
     authorizeLiveSymbol,
+    openUpgradeModal,
   ]);
 
-  // If /api/analyze itself returns HTTP 429 (only for non-subscribers), block & show Bangla Paywall Modal
+  // If /api/analyze itself returns HTTP 429 (only for non-subscribers), block & show Unlock Modal
   useEffect(() => {
     if (isSubscribed) {
       setQuotaBlocked(false);
-      setPaywallOpen(false);
       return;
     }
     if (queryError instanceof QuotaExceededError) {
@@ -375,9 +375,9 @@ export function AnalyzerPage() {
         symbol: activeQuery.symbol,
         exchange: activeQuery.exchange,
       });
-      setPaywallOpen(true);
+      openUpgradeModal(activeQuery.symbol);
     }
-  }, [isSubscribed, queryError, activeQuery.symbol, activeQuery.exchange]);
+  }, [isSubscribed, queryError, activeQuery.symbol, activeQuery.exchange, openUpgradeModal]);
 
   // Automatically expand Manual OHLCV / Price input mode when live/closing data is unavailable
   useEffect(() => {
@@ -416,7 +416,7 @@ export function AnalyzerPage() {
       setPendingAction({ type: 'live', symbol: clean, exchange: targetExchange });
       setActiveQuery({ symbol: clean, exchange: targetExchange });
       setSearchParams({ symbol: clean, exchange: targetExchange });
-      setPaywallOpen(true);
+      openUpgradeModal(clean);
       return;
     }
 
@@ -472,14 +472,14 @@ export function AnalyzerPage() {
       if (!canAnalyzeWithoutModal(cleanSym)) {
         setQuotaBlocked(true);
         setPendingAction({ type: 'document', files, symbol: cleanSym, exchange: exch });
-        setPaywallOpen(true);
+        openUpgradeModal(cleanSym);
         return;
       }
       const quotaCheck = await authorizeSymbolAnalysis(cleanSym);
       if (!quotaCheck.allowed) {
         setQuotaBlocked(true);
         setPendingAction({ type: 'document', files, symbol: cleanSym, exchange: exch });
-        setPaywallOpen(true);
+        openUpgradeModal(cleanSym);
         return;
       }
     }
@@ -500,7 +500,7 @@ export function AnalyzerPage() {
       if (err instanceof QuotaExceededError) {
         setQuotaBlocked(true);
         setPendingAction({ type: 'document', files, symbol: cleanSym, exchange: exch });
-        setPaywallOpen(true);
+        openUpgradeModal(cleanSym);
         return;
       }
       setUploadError(err instanceof Error ? err.message : 'ডকুমেন্ট বিশ্লেষণ ব্যর্থ হয়েছে।');
@@ -524,14 +524,14 @@ export function AnalyzerPage() {
       if (!canAnalyzeWithoutModal(payload.symbol)) {
         setQuotaBlocked(true);
         setPendingAction({ type: 'manual', payload });
-        setPaywallOpen(true);
+        openUpgradeModal(payload.symbol);
         return;
       }
       const quotaCheck = await authorizeSymbolAnalysis(payload.symbol);
       if (!quotaCheck.allowed) {
         setQuotaBlocked(true);
         setPendingAction({ type: 'manual', payload });
-        setPaywallOpen(true);
+        openUpgradeModal(payload.symbol);
         return;
       }
     }
@@ -545,7 +545,7 @@ export function AnalyzerPage() {
       if (err instanceof QuotaExceededError) {
         setQuotaBlocked(true);
         setPendingAction({ type: 'manual', payload });
-        setPaywallOpen(true);
+        openUpgradeModal(payload.symbol);
         return;
       }
       setManualError(err instanceof Error ? err.message : LIVE_FEED_WAITING_BN);
@@ -588,20 +588,12 @@ export function AnalyzerPage() {
     });
   };
 
-  const handleModalSubscribed = () => {
-    markSubscribed();
-    setPaywallOpen(false);
+  // Auto-resume any blocked action as soon as user logs in / unlocks full access
+  useEffect(() => {
+    if (!isSubscribed || !pendingAction) return;
     setQuotaBlocked(false);
-
     const action = pendingAction;
     setPendingAction(null);
-    if (!action) {
-      if (activeQuery.symbol) {
-        setAuthorizedKey(`${activeQuery.exchange}:${activeQuery.symbol}`);
-      }
-      return;
-    }
-
     if (action.type === 'live') {
       setSymbolInput(action.symbol);
       setExchange(action.exchange);
@@ -617,7 +609,8 @@ export function AnalyzerPage() {
     } else if (action.type === 'document') {
       void executeDocumentAnalysis(action.files, action.symbol, action.exchange, true);
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSubscribed, pendingAction]);
 
   const signalColorClass =
     currentAnalysis?.action_type === 'BUY'
@@ -732,7 +725,7 @@ export function AnalyzerPage() {
           isSubscribed={isSubscribed}
           remaining={remaining}
           liveResetSeconds={liveResetSeconds}
-          onOpenPaywall={() => setPaywallOpen(true)}
+          onOpenPaywall={() => openUpgradeModal(symbolInput.trim() || undefined)}
         />
       </section>
 
@@ -983,15 +976,15 @@ export function AnalyzerPage() {
               , ২০-ইন্ডিকেটর টেকনিক্যাল ড্যাশবোর্ড ও ডাউনলোডযোগ্য PDF/PNG রিসার্চ রিপোর্ট আনলক করতে সফটওয়্যার সাবস্ক্রিপশন নিন।
             </p>
             <p className="text-[11px] text-slate-500 max-w-xl mx-auto leading-relaxed">
-              সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee · দৈনিক অটো-রিনিউয়াল BDT): এটি কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়; আমরা কখনোই আপনার BO অ্যাকাউন্ট, CDBL বা আমানত অ্যাক্সেস করি না। আপনার বিনিয়োগ সিদ্ধান্ত ও আর্থিক ঝুঁকি সম্পূর্ণভাবে আপনার নিজস্ব।
+              সফটওয়্যার ও অ্যানালাইসিস ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Access Fee): এটি কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার ফি নয়; আমরা কখনোই আপনার BO অ্যাকাউন্ট, CDBL বা আমানত অ্যাক্সেস করি না। আপনার বিনিয়োগ সিদ্ধান্ত ও আর্থিক ঝুঁকি সম্পূর্ণভাবে আপনার নিজস্ব।
             </p>
           </div>
           <button
             type="button"
-            onClick={() => setPaywallOpen(true)}
+            onClick={() => openUpgradeModal(activeQuery.symbol || undefined)}
             className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold cursor-pointer"
           >
-            <span>সফটওয়্যার অ্যাক্সেস আনলক (২.৭৮ টাকা/দিন)</span>
+            <span>সাবস্ক্রিপশন কিনুন / Unlock Full Access</span>
           </button>
         </div>
       ) : !activeQuery.symbol && !currentAnalysis ? (
@@ -1094,6 +1087,7 @@ export function AnalyzerPage() {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <WatchlistButton ticker={currentAnalysis.symbol} />
               <ReportExportMenu
                 exportingFormat={exportingFormat}
                 onExport={(fmt) => void handleReportExport(fmt)}
@@ -1196,19 +1190,6 @@ export function AnalyzerPage() {
           </section>
         </div>
       ) : null}
-      {/* Tamper-Proof 24-Hour Free Quota Paywall Modal */}
-      <FreeQuotaPaywallModal
-        isOpen={!isSubscribed && paywallOpen}
-        resetInSeconds={liveResetSeconds}
-        requestedSymbol={
-          pendingAction?.type === 'manual'
-            ? pendingAction.payload.symbol
-            : pendingAction?.symbol || activeQuery.symbol || undefined
-        }
-        totalSignalsCount={totalQualifyingSignals}
-        onClose={() => setPaywallOpen(false)}
-        onSubscribed={handleModalSubscribed}
-      />
     </main>
   );
 }

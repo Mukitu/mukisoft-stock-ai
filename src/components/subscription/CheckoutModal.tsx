@@ -1,0 +1,829 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Crown,
+  ExternalLink,
+  Loader2,
+  Lock,
+  Mail,
+  MessageCircle,
+  Minus,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Tag,
+  X,
+} from 'lucide-react';
+import {
+  DEFAULT_PLATFORM_SETTINGS,
+  useAuth,
+  type PlatformSettings,
+} from '../../context/AuthContext';
+import { supabase } from '../../lib/supabaseClient';
+import {
+  PaymentEndpointUnavailableError,
+  submitPaymentClaim,
+  type PaymentClaimResponse,
+} from '../../services/apiClient';
+import { AuthCard } from '../auth/AuthCard';
+import { toBanglaDigits } from '../../utils/quantConsensus';
+
+interface CheckoutModalProps {
+  isOpen?: boolean;
+  requestedSymbol?: string;
+  onClose?: () => void;
+  onPaymentSuccess?: () => void;
+}
+
+interface AppliedCoupon {
+  code: string;
+  discount_percent: number;
+}
+
+const PRESET_MONTHS = [1, 3, 6, 12] as const;
+const BD_MOBILE_REGEX = /^01[3-9]\d{8}$/;
+const TRX_ID_REGEX = /^[A-Z0-9_-]{4,64}$/;
+
+export function normalizeSenderMobile(raw: string): string | null {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('8801') && digits.length === 13) {
+    digits = digits.slice(2);
+  } else if (digits.startsWith('1') && digits.length === 10) {
+    digits = `0${digits}`;
+  }
+  return BD_MOBILE_REGEX.test(digits) ? digits : null;
+}
+
+export function computeBaseAmountBdt(
+  months: number,
+  monthlyPrice: number,
+  yearlyPrice: number
+): number {
+  const safeMonths = Math.max(1, Math.min(24, Math.floor(months)));
+  if (safeMonths >= 12) {
+    const years = Math.floor(safeMonths / 12);
+    const rem = safeMonths % 12;
+    return Math.round(years * yearlyPrice + rem * monthlyPrice);
+  }
+  return Math.round(safeMonths * monthlyPrice);
+}
+
+export function CheckoutModal({
+  isOpen: propIsOpen,
+  requestedSymbol: propSymbol,
+  onClose: propOnClose,
+  onPaymentSuccess,
+}: CheckoutModalProps) {
+  const {
+    session,
+    user,
+    hasFullAccess,
+    platformSettings,
+    upgradeModalOpen,
+    upgradePromptSymbol,
+    closeUpgradeModal,
+    refreshProfile,
+  } = useAuth();
+
+  const isOpen = propIsOpen !== undefined ? propIsOpen : upgradeModalOpen;
+  const requestedSymbol = propSymbol ?? upgradePromptSymbol;
+  const handleClose = propOnClose ?? closeUpgradeModal;
+
+  const [liveSettings, setLiveSettings] = useState<PlatformSettings>(platformSettings);
+  const [planMonths, setPlanMonths] = useState<number>(1);
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
+  const [couponLoading, setCouponLoading] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
+
+  const [senderNumber, setSenderNumber] = useState('');
+  const [trxId, setTrxId] = useState('');
+  const [consentAgreed, setConsentAgreed] = useState(false);
+  const [copiedNumber, setCopiedNumber] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [claimResult, setClaimResult] = useState<PaymentClaimResponse | null>(null);
+
+  // Sync live platform_settings whenever modal opens
+  useEffect(() => {
+    setLiveSettings(platformSettings);
+  }, [platformSettings]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    let active = true;
+    const fetchLiveSettings = async () => {
+      try {
+        const { data } = await supabase
+          .from('platform_settings')
+          .select(
+            'id, free_trial_days, monthly_price_bdt, yearly_price_bdt, payment_method_label, payment_receiver_number, support_whatsapp_number, support_email, updated_at'
+          )
+          .eq('id', 1)
+          .maybeSingle();
+        if (active && data) {
+          setLiveSettings(data as PlatformSettings);
+        }
+      } catch {
+        // Keep context settings fallback
+      }
+    };
+
+    if (user) {
+      void fetchLiveSettings();
+    }
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      active = false;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [isOpen, user, handleClose]);
+
+  // Reset transient submission result when modal closes
+  useEffect(() => {
+    if (!isOpen) {
+      setClaimResult(null);
+      setSubmitError(null);
+      setCopiedNumber(false);
+    }
+  }, [isOpen]);
+
+  const effectiveSettings = liveSettings || DEFAULT_PLATFORM_SETTINGS;
+  const trialDays = Math.max(0, Number(effectiveSettings.free_trial_days || 0));
+  const monthlyPrice = Number(effectiveSettings.monthly_price_bdt || 199);
+  const yearlyPrice = Number(effectiveSettings.yearly_price_bdt || 1999);
+
+  const baseAmountBdt = useMemo(
+    () => computeBaseAmountBdt(planMonths, monthlyPrice, yearlyPrice),
+    [planMonths, monthlyPrice, yearlyPrice]
+  );
+
+  const regularTotalBdt = Math.round(planMonths * monthlyPrice);
+  const multiMonthSavingsBdt = Math.max(0, regularTotalBdt - baseAmountBdt);
+
+  const discountAmountBdt = useMemo(() => {
+    if (!appliedCoupon) return 0;
+    return Math.round(baseAmountBdt * (appliedCoupon.discount_percent / 100));
+  }, [baseAmountBdt, appliedCoupon]);
+
+  const finalAmountBdt = Math.max(0, baseAmountBdt - discountAmountBdt);
+
+  if (!isOpen) return null;
+
+  const handleCopyReceiverNumber = async () => {
+    const num = effectiveSettings.payment_receiver_number;
+    try {
+      await navigator.clipboard.writeText(num);
+      setCopiedNumber(true);
+      window.setTimeout(() => setCopiedNumber(false), 2500);
+    } catch {
+      // Fallback copy method
+      const el = document.createElement('textarea');
+      el.value = num;
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+      setCopiedNumber(true);
+      window.setTimeout(() => setCopiedNumber(false), 2500);
+    }
+  };
+
+  const handleApplyCoupon = async () => {
+    setCouponError(null);
+    const cleanCode = couponInput.trim().toUpperCase();
+    if (!cleanCode) {
+      setCouponError('অনুগ্রহ করে একটি কুপন কোড লিখুন।');
+      return;
+    }
+
+    setCouponLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('promo_coupons')
+        .select('code, discount_percent, max_uses, used_count, expires_at, is_active')
+        .ilike('code', cleanCode)
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (error || !data) {
+        setAppliedCoupon(null);
+        setCouponError('কুপন কোডটি সঠিক নয় বা বর্তমানে নিষ্ক্রিয়।');
+        return;
+      }
+
+      if (data.expires_at && Date.parse(data.expires_at) <= Date.now()) {
+        setAppliedCoupon(null);
+        setCouponError('এই কুপন কোডটির মেয়াদ শেষ হয়ে গেছে।');
+        return;
+      }
+
+      if (data.max_uses !== null && Number(data.used_count || 0) >= Number(data.max_uses)) {
+        setAppliedCoupon(null);
+        setCouponError('এই কুপন কোডটির ব্যবহার সীমা শেষ হয়ে গেছে।');
+        return;
+      }
+
+      const pct = Number(data.discount_percent || 0);
+      if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+        setAppliedCoupon(null);
+        setCouponError('কুপন ডিসকাউন্ট মান সঠিক নয়।');
+        return;
+      }
+
+      setAppliedCoupon({
+        code: String(data.code).toUpperCase(),
+        discount_percent: pct,
+      });
+    } finally {
+      setCouponLoading(false);
+    }
+  };
+
+  const handleSubmitClaim = async (e: FormEvent) => {
+    e.preventDefault();
+    setSubmitError(null);
+
+    if (!user || !session?.access_token) {
+      setSubmitError('সাবমিট করার জন্য অনুগ্রহ করে প্রথমে লগইন করুন।');
+      return;
+    }
+
+    const normalizedSender = normalizeSenderMobile(senderNumber);
+    if (!normalizedSender) {
+      setSubmitError('সঠিক বাংলাদেশি মোবাইল নম্বর লিখুন (যেমন: 017XXXXXXXX বা 013XXXXXXXX)।');
+      return;
+    }
+
+    const cleanTrx = trxId.trim().toUpperCase();
+    if (!TRX_ID_REGEX.test(cleanTrx)) {
+      setSubmitError('সঠিক Transaction ID (TrxID) লিখুন (শুধুমাত্র ইংরেজি অক্ষর ও সংখ্যা)।');
+      return;
+    }
+
+    if (!consentAgreed) {
+      setSubmitError('অগ্রসর হতে অনুগ্রহ করে বাধ্যতামূলক I Agree সম্মতি বক্সে টিক দিন।');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await submitPaymentClaim(
+        {
+          sender_number: normalizedSender,
+          trx_id: cleanTrx,
+          plan_months: planMonths,
+          coupon_code: appliedCoupon?.code,
+          consent_accepted: consentAgreed,
+        },
+        session.access_token
+      );
+      setClaimResult(res);
+      if (res.status === 'approved') {
+        await refreshProfile();
+      }
+      onPaymentSuccess?.();
+    } catch (err) {
+      if (err instanceof PaymentEndpointUnavailableError) {
+        // Graceful fallback if remote Render backend hasn't deployed Phase 2 yet
+        const { data: existingDup } = await supabase
+          .from('payment_requests')
+          .select('id')
+          .eq('trx_id', cleanTrx)
+          .maybeSingle();
+
+        if (existingDup) {
+          setSubmitError('এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে।');
+          return;
+        }
+
+        const { data: inserted, error: insertErr } = await supabase
+          .from('payment_requests')
+          .insert({
+            user_id: user.id,
+            user_email: user.email || '',
+            sender_number: normalizedSender,
+            trx_id: cleanTrx,
+            plan_months: planMonths,
+            base_amount_bdt: baseAmountBdt,
+            coupon_code: appliedCoupon?.code || null,
+            discount_amount_bdt: discountAmountBdt,
+            final_amount_bdt: finalAmountBdt,
+            status: 'pending',
+            verification_mode: 'auto',
+          })
+          .select('id')
+          .single();
+
+        if (insertErr) {
+          if (insertErr.code === '23505') {
+            setSubmitError('এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে।');
+          } else {
+            setSubmitError(insertErr.message || 'পেমেন্ট রিকোয়েস্ট জমা দিতে সমস্যা হয়েছে।');
+          }
+          return;
+        }
+
+        setClaimResult({
+          status: 'pending',
+          request_id: inserted?.id || '',
+          trx_id: cleanTrx,
+          sender_number: normalizedSender,
+          plan_months: planMonths,
+          base_amount_bdt: baseAmountBdt,
+          discount_amount_bdt: discountAmountBdt,
+          final_amount_bdt: finalAmountBdt,
+          coupon_code: appliedCoupon?.code || null,
+          support_whatsapp_number: effectiveSettings.support_whatsapp_number,
+          support_email: effectiveSettings.support_email,
+        });
+        onPaymentSuccess?.();
+        return;
+      }
+
+      setSubmitError(
+        err instanceof Error ? err.message : 'পেমেন্ট সাবমিট করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const buildSupportDetailsText = (res: PaymentClaimResponse) =>
+    [
+      'MukiSoft Stock AI — Payment Verification Request',
+      `User Email: ${user?.email || ''}`,
+      `Sender Number: ${res.sender_number}`,
+      `Plan Months: ${res.plan_months} Month(s)`,
+      `Net Amount: ${res.final_amount_bdt} BDT${res.coupon_code ? ` (Coupon: ${res.coupon_code})` : ''}`,
+      `TrxID: ${res.trx_id}`,
+    ].join('\n');
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="checkout-modal-title"
+    >
+      <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full shadow-2xl overflow-hidden my-auto max-h-[94vh] flex flex-col">
+        {/* Header */}
+        <div className="bg-slate-900 text-white px-5 py-4 flex items-start justify-between gap-3 shrink-0">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 uppercase tracking-wider">
+              {user ? <Crown className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
+              <span>
+                {!user
+                  ? trialDays > 0
+                    ? `${toBanglaDigits(trialDays)} দিনের ফ্রি ট্রায়াল আনলক`
+                    : 'ফ্রি অ্যাকাউন্ট তৈরি ও আনলক'
+                  : hasFullAccess
+                    ? 'মেয়াদ বাড়ান · Extend Subscription'
+                    : 'সাবস্ক্রিপশন কিনুন · Unlock Full Access'}
+              </span>
+            </div>
+            <h2 id="checkout-modal-title" className="text-base sm:text-lg font-extrabold leading-snug">
+              {!user
+                ? requestedSymbol
+                  ? `${requestedSymbol} সহ সকল স্ক্রিনার ও AI অ্যানালাইজার আনলক করুন`
+                  : 'ফ্রি অ্যাকাউন্ট তৈরি করুন অথবা লগইন করুন'
+                : 'MukiSoft Stock AI প্রো সাবস্ক্রিপশন চেকআউট'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close modal"
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="p-4 sm:p-6 overflow-y-auto space-y-5">
+          {!user ? (
+            <>
+              <div className="rounded-xl bg-blue-50/80 border border-blue-200 px-4 py-3 text-xs text-blue-950 leading-relaxed flex items-start gap-2.5">
+                <Lock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+                <span>
+                  {trialDays > 0 ? (
+                    <>
+                      লগআউট অবস্থায় প্রতিদিন কেবল শীর্ষ ২টি স্ক্রিনার স্টক ফ্রি দেখা যায়। বিনামূল্যে অ্যাকাউন্ট খুললেই{' '}
+                      <strong>{toBanglaDigits(trialDays)} দিনের ফ্রি ফুল-অ্যাক্সেস ট্রায়াল</strong> ও ব্যক্তিগত ওয়াচলিস্ট সাথে সাথে চালু হবে।
+                    </>
+                  ) : (
+                    <>
+                      লগআউট অবস্থায় প্রতিদিন কেবল শীর্ষ ২টি স্ক্রিনার স্টক ফ্রি দেখা যায়। বিনামূল্যে অ্যাকাউন্ট খুলে ব্যক্তিগত ওয়াচলিস্ট ব্যবহার করুন অথবা প্রো সাবস্ক্রিপশন নিন।
+                    </>
+                  )}
+                </span>
+              </div>
+              <AuthCard initialMode="signup" onSuccess={handleClose} />
+            </>
+          ) : claimResult?.status === 'approved' ? (
+            <div className="space-y-5 py-2 text-center">
+              <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-8 h-8" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-lg font-extrabold text-slate-900">
+                  অভিনন্দন! আপনার সাবস্ক্রিপশন স্বয়ংক্রিয়ভাবে চালু হয়েছে
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  Transaction ID <strong className="font-mono-num text-slate-900">{claimResult.trx_id}</strong> যাচাই সম্পন্ন হয়েছে এবং আপনার অ্যাকাউন্টে{' '}
+                  <strong>{toBanglaDigits(claimResult.plan_months)} মাস</strong> ({toBanglaDigits(claimResult.plan_months * 30)} দিন) প্রো অ্যাক্সেস যুক্ত করা হয়েছে।
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                <Link
+                  to="/dashboard"
+                  onClick={handleClose}
+                  className="flex-1 px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold text-center"
+                >
+                  ড্যাশবোর্ডে যান / Go to Dashboard
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="px-5 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold cursor-pointer"
+                >
+                  বন্ধ করুন
+                </button>
+              </div>
+            </div>
+          ) : claimResult?.status === 'pending' ? (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 sm:p-5 space-y-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-amber-200/80 text-amber-950 text-[11px] font-bold">
+                      Status: Pending Verification
+                    </div>
+                    <p className="text-xs sm:text-sm font-semibold text-amber-950 leading-relaxed">
+                      আপনার পেমেন্ট রিকোয়েস্টটি জমা হয়েছে এবং বর্তমানে প্রক্রিয়াধীন (Pending) রয়েছে। ১–২ মিনিট অপেক্ষার পরও স্বয়ংক্রিয়ভাবে চালু না হলে নিচের বাটনে ক্লিক করে সরাসরি WhatsApp বা ইমেইলে আপনার TrxID পাঠিয়ে দিন—অ্যাডমিন দ্রুত ম্যানুয়ালি অ্যাপ্রুভ করে দেবেন।
+                    </p>
+                  </div>
+                </div>
+
+                <dl className="grid grid-cols-2 gap-2.5 rounded-xl bg-white/90 border border-amber-200/80 p-3 text-xs">
+                  <div>
+                    <dt className="text-[11px] text-slate-500">Transaction ID (TrxID)</dt>
+                    <dd className="font-bold text-slate-900 font-mono-num">{claimResult.trx_id}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">নিট পেমেন্ট (Net Paid)</dt>
+                    <dd className="font-bold text-emerald-700 font-mono-num">
+                      ৳ {toBanglaDigits(claimResult.final_amount_bdt)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">প্রেরক নম্বর (Sender)</dt>
+                    <dd className="font-semibold text-slate-800 font-mono-num">
+                      {claimResult.sender_number}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-slate-500">প্ল্যান মেয়াদ</dt>
+                    <dd className="font-semibold text-slate-800">
+                      {toBanglaDigits(claimResult.plan_months)} মাস
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              {/* Pre-filled Direct WhatsApp & Email Support Buttons */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <a
+                  href={`https://wa.me/${claimResult.support_whatsapp_number || effectiveSettings.support_whatsapp_number}?text=${encodeURIComponent(
+                    buildSupportDetailsText(claimResult)
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors text-center"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>WhatsApp-এ TrxID পাঠান</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                </a>
+
+                <a
+                  href={`mailto:${claimResult.support_email || effectiveSettings.support_email}?subject=${encodeURIComponent(
+                    `MukiSoft Stock AI Payment Verification — TrxID: ${claimResult.trx_id}`
+                  )}&body=${encodeURIComponent(buildSupportDetailsText(claimResult))}`}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors text-center"
+                >
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span>Email-এ TrxID পাঠান</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                </a>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <Link
+                  to="/dashboard"
+                  onClick={handleClose}
+                  className="text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  ড্যাশবোর্ডে পেমেন্ট ইতিহাস দেখুন →
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  বন্ধ করুন
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmitClaim} className="space-y-4">
+              {/* Step 1: Smart Month Selector */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-800">
+                    ১. সাবস্ক্রিপশন মেয়াদ নির্বাচন করুন (Months)
+                  </label>
+                  {multiMonthSavingsBdt > 0 && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                      সাশ্রয় ৳ {toBanglaDigits(multiMonthSavingsBdt)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-4 gap-2">
+                  {PRESET_MONTHS.map((m) => {
+                    const active = planMonths === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setPlanMonths(m)}
+                        className={`py-2 px-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-blue-700 text-white border-blue-700 shadow-2xs'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-blue-400'
+                        }`}
+                      >
+                        {toBanglaDigits(m)} মাস
+                        <span className="block text-[10px] font-normal opacity-80">
+                          {m} {m === 1 ? 'Month' : 'Months'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Incremental Stepper (1 to 24 months) */}
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2">
+                  <span className="text-xs font-medium text-slate-600">
+                    কাস্টম মেয়াদ (১–২৪ মাস):
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPlanMonths((m) => Math.max(1, m - 1))}
+                      disabled={planMonths <= 1}
+                      aria-label="Decrease months"
+                      className="w-8 h-8 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700 cursor-pointer"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="min-w-[68px] text-center text-sm font-extrabold text-slate-900 font-mono-num">
+                      {toBanglaDigits(planMonths)} মাস
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPlanMonths((m) => Math.min(24, m + 1))}
+                      disabled={planMonths >= 24}
+                      aria-label="Increase months"
+                      className="w-8 h-8 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Step 2: Promo Coupon Code */}
+              <div className="space-y-2">
+                <label
+                  htmlFor="checkout-coupon-input"
+                  className="block text-xs font-bold text-slate-800"
+                >
+                  Promo Coupon Code / কুপন কোড (যদি থাকে)
+                </label>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Tag className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="checkout-coupon-input"
+                      type="text"
+                      value={couponInput}
+                      onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                      placeholder="যেমন: MUKISOFT20"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-8 pr-3 py-2 text-xs sm:text-sm font-mono-num uppercase text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                    />
+                  </div>
+                  {appliedCoupon ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAppliedCoupon(null);
+                        setCouponInput('');
+                        setCouponError(null);
+                      }}
+                      className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      সরান
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={couponLoading || !couponInput.trim()}
+                      onClick={() => void handleApplyCoupon()}
+                      className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      {couponLoading ? 'যাচাই...' : 'Apply / প্রয়োগ করুন'}
+                    </button>
+                  )}
+                </div>
+                {couponError && (
+                  <p className="text-[11px] font-semibold text-rose-700">{couponError}</p>
+                )}
+              </div>
+
+              {/* Price Breakdown Box */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between text-slate-700">
+                  <span>Base Price ({toBanglaDigits(planMonths)} মাস)</span>
+                  <span className="font-mono-num font-semibold">
+                    ৳ {toBanglaDigits(baseAmountBdt)}
+                  </span>
+                </div>
+                {appliedCoupon && (
+                  <div className="flex items-center justify-between text-emerald-800 font-semibold">
+                    <span>
+                      Coupon Discount ({appliedCoupon.code} · -{toBanglaDigits(appliedCoupon.discount_percent)}%)
+                    </span>
+                    <span className="font-mono-num">- ৳ {toBanglaDigits(discountAmountBdt)}</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between pt-1.5 border-t border-emerald-200/80 text-sm font-extrabold text-slate-900">
+                  <span>Net Payable BDT (সর্বমোট প্রদেয়)</span>
+                  <span className="font-mono-num text-emerald-800 text-base">
+                    ৳ {toBanglaDigits(finalAmountBdt)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Step 3: Send Money Receiver Box with Copy Button */}
+              <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-blue-950">
+                    ২. Send Money পেমেন্ট নম্বর
+                  </span>
+                  <span className="text-[11px] font-semibold text-blue-800 bg-white border border-blue-200 px-2 py-0.5 rounded-md">
+                    {effectiveSettings.payment_method_label}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 bg-white border border-blue-200 rounded-xl px-3.5 py-2.5">
+                  <span className="text-lg font-extrabold text-slate-900 font-mono-num tracking-wider select-all">
+                    {effectiveSettings.payment_receiver_number}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyReceiverNumber()}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+                      copiedNumber
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-blue-700 hover:bg-blue-800 text-white'
+                    }`}
+                  >
+                    {copiedNumber ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>কপি হয়েছে!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>নম্বর কপি করুন</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Prominent 1-2 Minute Bengali Instruction Notice */}
+                <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] sm:text-xs font-semibold text-amber-950 leading-relaxed">
+                  উপরের নম্বরে নির্ধারিত টাকা Send Money করার ১–২ মিনিট পর নিচে আপনার প্রেরক মোবাইল নম্বর এবং Transaction ID (TrxID) সাবমিট করুন।
+                </div>
+              </div>
+
+              {/* Step 4: Sender Number & TrxID Submission Form */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="checkout-sender-number"
+                    className="block text-xs font-bold text-slate-700 mb-1"
+                  >
+                    যে নম্বর থেকে টাকা পাঠিয়েছেন *
+                  </label>
+                  <input
+                    id="checkout-sender-number"
+                    type="tel"
+                    required
+                    value={senderNumber}
+                    onChange={(e) => setSenderNumber(e.target.value)}
+                    placeholder="01XXXXXXXXX"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono-num text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="checkout-trx-id"
+                    className="block text-xs font-bold text-slate-700 mb-1"
+                  >
+                    Transaction ID (TrxID) *
+                  </label>
+                  <input
+                    id="checkout-trx-id"
+                    type="text"
+                    required
+                    value={trxId}
+                    onChange={(e) => setTrxId(e.target.value.toUpperCase())}
+                    placeholder="যেমন: BKA8X92K1M"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono-num uppercase text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Mandatory Legal Clickwrap */}
+              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-700 leading-relaxed cursor-pointer">
+                <input
+                  type="checkbox"
+                  required
+                  checked={consentAgreed}
+                  onChange={(e) => setConsentAgreed(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700 shrink-0 cursor-pointer"
+                />
+                <span>
+                  <strong className="text-slate-900">I Agree (সম্মতি):</strong> এটি সফটওয়্যার ও মার্কেট রিসার্চ ড্যাশবোর্ড অ্যাক্সেস ফি (SaaS Tool Fee)—কোনো বিনিয়োগ আমানত বা BSEC পরামর্শ সেবা নয় এবং প্ল্যাটফর্মটি কোনো BO/CDBL ক্রেডেনশিয়াল চায় না।{' '}
+                  <Link
+                    to="/risk-disclosure"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-700 font-semibold underline"
+                  >
+                    শর্তাবলি ও ঝুঁকি নীতিমালা
+                  </Link>
+                </span>
+              </label>
+
+              {submitError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800 leading-relaxed">
+                  {submitError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>যাচাই ও সাবমিট হচ্ছে...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>
+                      ৳ {toBanglaDigits(finalAmountBdt)} পেমেন্ট সাবমিট ও যাচাই করুন
+                    </span>
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

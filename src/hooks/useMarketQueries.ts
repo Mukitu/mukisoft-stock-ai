@@ -18,8 +18,9 @@ import {
   readCachedTopPicks,
   shouldAdoptLiveTopPicks,
 } from '../services/apiClient';
-import { getBDMarketSession } from '../utils/bdMarketSession';
+import { getBDMarketSession, getLockedTradingDateBst } from '../utils/bdMarketSession';
 import { QuotaExceededError } from '../services/quotaService';
+import { useAuth } from '../context/AuthContext';
 
 export function useMarketLive() {
   const session = getBDMarketSession();
@@ -59,14 +60,16 @@ export function useMarketLive() {
 
 export function useTopPicks() {
   const session = getBDMarketSession();
+  const lockedDate = getLockedTradingDateBst();
   const queryClient = useQueryClient();
-  const queryKey = ['top-picks', session.mode] as const;
+  const queryKey = ['top-picks', session.mode, lockedDate] as const;
 
   const query = useQuery({
     queryKey,
     queryFn: () => fetchTopPicks(false),
     placeholderData: () => readCachedTopPicks() ?? undefined,
     staleTime: session.is_live ? 120_000 : 10 * 60_000,
+    refetchInterval: session.is_live ? 120_000 : 15 * 60_000,
     retry: 1,
     retryDelay: 1_500,
   });
@@ -87,7 +90,7 @@ export function useTopPicks() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.mode]);
+  }, [session.mode, lockedDate]);
 
   const refetchLive = async () => {
     const liveResult = await fetchLiveTopPicksFromApi(20_000);
@@ -108,6 +111,7 @@ export function useTopPicks() {
 }
 
 export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = true) {
+  const { hasFullAccess } = useAuth();
   const cleanSym = symbol.trim().toUpperCase();
   const [edgeCachedData, setEdgeCachedData] = useState<StockAnalysis | undefined>(() =>
     enabled && cleanSym ? getEdgeCachedStockAnalysisSync(cleanSym, exchange) ?? undefined : undefined
@@ -137,11 +141,16 @@ export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = t
   }, [cleanSym, exchange, enabled]);
 
   const liveQuery = useQuery({
-    queryKey: ['stock-analysis', exchange, cleanSym],
+    queryKey: ['stock-analysis', exchange, cleanSym, hasFullAccess],
     queryFn: () =>
-      fetchStockAnalysis(cleanSym, exchange, (cached) => {
-        setEdgeCachedData(cached);
-      }),
+      fetchStockAnalysis(
+        cleanSym,
+        exchange,
+        (cached) => {
+          setEdgeCachedData(cached);
+        },
+        hasFullAccess
+      ),
     // ALWAYS enabled when symbol provided — the backend pipeline now has 2.5s quota cap
     // and uses the exact same fast cached pipeline as /api/market-history, so it completes
     // in 1-2 seconds with zero premature timeout cards

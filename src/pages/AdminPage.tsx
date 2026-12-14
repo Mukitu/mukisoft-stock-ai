@@ -1,0 +1,1857 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link, Navigate } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  CreditCard,
+  Crown,
+  Gift,
+  Loader2,
+  Lock,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Settings,
+  Shield,
+  ShieldCheck,
+  Tag,
+  Trash2,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { supabase } from '../lib/supabaseClient';
+import {
+  DEFAULT_PLATFORM_SETTINGS,
+  useAuth,
+  type PlatformSettings,
+  type UserProfile,
+  type UserRole,
+} from '../context/AuthContext';
+import { MARKET_TIMEZONE } from '../config/marketSchedule';
+import { toBanglaDigits } from '../utils/quantConsensus';
+
+type AdminTab = 'settings' | 'payments' | 'coupons' | 'users';
+type PaymentFilter = 'all' | 'pending' | 'approved' | 'rejected';
+
+const PROTECTED_OWNER_EMAIL = 'mukituislamnishat@gmail.com';
+
+interface AdminPaymentRequest {
+  id: string;
+  user_id: string;
+  user_email: string;
+  sender_number: string;
+  trx_id: string;
+  plan_months: number;
+  base_amount_bdt: number;
+  coupon_code: string | null;
+  discount_amount_bdt: number;
+  final_amount_bdt: number;
+  status: 'pending' | 'approved' | 'rejected';
+  verification_mode: string;
+  admin_note: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+interface PromoCouponRecord {
+  id: string;
+  code: string;
+  discount_percent: number;
+  max_uses: number | null;
+  used_count: number;
+  expires_at: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+function formatBstDate(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '—';
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: MARKET_TIMEZONE,
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toLocaleString();
+  }
+}
+
+function toLocalDateTimeInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
+}
+
+function computeUserRemainingDays(u: UserProfile, nowMs: number): {
+  days: number;
+  kind: 'paid' | 'trial' | 'expired';
+} {
+  const subMs = u.subscription_ends_at ? Date.parse(u.subscription_ends_at) : 0;
+  if (Number.isFinite(subMs) && subMs > nowMs) {
+    return { days: Math.max(1, Math.ceil((subMs - nowMs) / 86_400_000)), kind: 'paid' };
+  }
+  const trialMs = u.trial_ends_at ? Date.parse(u.trial_ends_at) : 0;
+  if (Number.isFinite(trialMs) && trialMs > nowMs) {
+    return { days: Math.max(1, Math.ceil((trialMs - nowMs) / 86_400_000)), kind: 'trial' };
+  }
+  return { days: 0, kind: 'expired' };
+}
+
+export function AdminPage() {
+  const {
+    user,
+    profile,
+    loading,
+    profileLoading,
+    isSuperAdmin,
+    isAdminOrSuperAdmin,
+    refreshProfile,
+  } = useAuth();
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+  const [dataLoading, setDataLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+
+  // Core datasets
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [payments, setPayments] = useState<AdminPaymentRequest[]>([]);
+  const [coupons, setCoupons] = useState<PromoCouponRecord[]>([]);
+
+  // Tab 1: Platform Settings form (Super Admin only)
+  const [settingsForm, setSettingsForm] = useState<PlatformSettings>(DEFAULT_PLATFORM_SETTINGS);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  // Tab 2: Payments filter & actions
+  const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('pending');
+  const [paymentSearch, setPaymentSearch] = useState('');
+  const [copiedTrxId, setCopiedTrxId] = useState<string | null>(null);
+  const [processingPaymentId, setProcessingPaymentId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<AdminPaymentRequest | null>(null);
+  const [rejectNote, setRejectNote] = useState('');
+
+  // Tab 3: Coupon Manager (Super Admin only)
+  const [newCouponCode, setNewCouponCode] = useState('');
+  const [newCouponDiscount, setNewCouponDiscount] = useState('20');
+  const [newCouponMaxUses, setNewCouponMaxUses] = useState('');
+  const [newCouponExpiresAt, setNewCouponExpiresAt] = useState('');
+  const [newCouponActive, setNewCouponActive] = useState(true);
+  const [creatingCoupon, setCreatingCoupon] = useState(false);
+  const [busyCouponId, setBusyCouponId] = useState<string | null>(null);
+
+  // Tab 4: User Directory + Grant Free Access + Role/Delete
+  const [userSearch, setUserSearch] = useState('');
+  const [customDaysByUser, setCustomDaysByUser] = useState<Record<string, string>>({});
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [roleModalUser, setRoleModalUser] = useState<UserProfile | null>(null);
+  const [selectedNewRole, setSelectedNewRole] = useState<UserRole>('user');
+  const [deleteConfirmUser, setDeleteConfirmUser] = useState<UserProfile | null>(null);
+  const [grantUser, setGrantUser] = useState<UserProfile | null>(null);
+  const [grantExpiryInput, setGrantExpiryInput] = useState<string>(() =>
+    toLocalDateTimeInputValue(new Date(Date.now() + 7 * 86_400_000))
+  );
+  const [grantField, setGrantField] = useState<'trial_ends_at' | 'subscription_ends_at'>(
+    'trial_ends_at'
+  );
+
+  const showToast = useCallback((tone: 'success' | 'error', text: string) => {
+    setToast({ tone, text });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  }, []);
+
+  const loadAdminData = useCallback(async () => {
+    if (!user || !isAdminOrSuperAdmin) return;
+    setDataLoading(true);
+    setLoadError(null);
+    try {
+      const requests: PromiseLike<unknown>[] = [
+        supabase.from('user_profiles').select('*').order('created_at', { ascending: false }),
+        supabase.from('payment_requests').select('*').order('created_at', { ascending: false }),
+      ];
+
+      if (isSuperAdmin) {
+        requests.push(
+          supabase.from('platform_settings').select('*').eq('id', 1).maybeSingle(),
+          supabase.from('promo_coupons').select('*').order('created_at', { ascending: false })
+        );
+      }
+
+      const results = await Promise.all(requests);
+      const usersRes = results[0] as { data: UserProfile[] | null; error: Error | null };
+      const paymentsRes = results[1] as {
+        data: AdminPaymentRequest[] | null;
+        error: Error | null;
+      };
+
+      if (usersRes.error) throw usersRes.error;
+      if (paymentsRes.error) throw paymentsRes.error;
+
+      setUsers(usersRes.data || []);
+      setPayments(paymentsRes.data || []);
+
+      if (isSuperAdmin) {
+        const settingsRes = results[2] as {
+          data: PlatformSettings | null;
+          error: Error | null;
+        };
+        const couponsRes = results[3] as {
+          data: PromoCouponRecord[] | null;
+          error: Error | null;
+        };
+        if (settingsRes.error) throw settingsRes.error;
+        if (couponsRes.error) throw couponsRes.error;
+        if (settingsRes.data) setSettingsForm(settingsRes.data);
+        setCoupons(couponsRes.data || []);
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'অ্যাডমিন ডেটা লোড করা যায়নি।');
+    } finally {
+      setDataLoading(false);
+    }
+  }, [user, isAdminOrSuperAdmin, isSuperAdmin]);
+
+  useEffect(() => {
+    if (isAdminOrSuperAdmin) {
+      void loadAdminData();
+    }
+  }, [isAdminOrSuperAdmin, loadAdminData]);
+
+  // Keep non-super-admins off restricted tabs
+  useEffect(() => {
+    if (!isSuperAdmin && (activeTab === 'settings' || activeTab === 'coupons')) {
+      setActiveTab('users');
+    }
+  }, [isSuperAdmin, activeTab]);
+
+  // Executive KPIs
+  const kpis = useMemo(() => {
+    const nowMs = Date.now();
+    let activeTrials = 0;
+    let activePaid = 0;
+    for (const u of users) {
+      const subMs = u.subscription_ends_at ? Date.parse(u.subscription_ends_at) : 0;
+      const trialMs = u.trial_ends_at ? Date.parse(u.trial_ends_at) : 0;
+      const hasPaid = Number.isFinite(subMs) && subMs > nowMs;
+      const hasTrial = Number.isFinite(trialMs) && trialMs > nowMs;
+      if (hasPaid) activePaid += 1;
+      else if (hasTrial) activeTrials += 1;
+    }
+
+    let pendingCount = 0;
+    let approvedCount = 0;
+    let rejectedCount = 0;
+    let approvedRevenueBdt = 0;
+    for (const p of payments) {
+      if (p.status === 'pending') pendingCount += 1;
+      else if (p.status === 'approved') {
+        approvedCount += 1;
+        approvedRevenueBdt += Number(p.final_amount_bdt || 0);
+      } else if (p.status === 'rejected') {
+        rejectedCount += 1;
+      }
+    }
+
+    return {
+      totalUsers: users.length,
+      activeTrials,
+      activePaid,
+      pendingCount,
+      approvedCount,
+      rejectedCount,
+      approvedRevenueBdt: Math.round(approvedRevenueBdt),
+    };
+  }, [users, payments]);
+
+  const senderNumbersByUserId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const p of payments) {
+      if (!p.user_id || !p.sender_number) continue;
+      const list = map.get(p.user_id) || [];
+      if (!list.includes(p.sender_number)) {
+        list.push(p.sender_number);
+        map.set(p.user_id, list);
+      }
+    }
+    return map;
+  }, [payments]);
+
+  const filteredPayments = useMemo(() => {
+    const q = paymentSearch.trim().toLowerCase();
+    return payments.filter((p) => {
+      if (paymentFilter !== 'all' && p.status !== paymentFilter) return false;
+      if (!q) return true;
+      return (
+        p.user_email.toLowerCase().includes(q) ||
+        p.sender_number.toLowerCase().includes(q) ||
+        p.trx_id.toLowerCase().includes(q)
+      );
+    });
+  }, [payments, paymentFilter, paymentSearch]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter((u) => {
+      const phones = senderNumbersByUserId.get(u.id) || [];
+      return (
+        u.full_name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        phones.some((num) => num.toLowerCase().includes(q))
+      );
+    });
+  }, [users, userSearch, senderNumbersByUserId]);
+
+  if (loading || (user && profileLoading && !profile)) {
+    return (
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-16 flex-1 flex items-center justify-center">
+        <div className="flex items-center gap-3 text-sm font-semibold text-slate-600">
+          <Loader2 className="w-5 h-5 text-blue-700 animate-spin" />
+          <span>অ্যাডমিন প্যানেল যাচাই হচ্ছে...</span>
+        </div>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace state={{ from: '/admin' }} />;
+  }
+
+  if (!isAdminOrSuperAdmin) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  // Tab 1: Save Platform Settings (Super Admin only)
+  const handleSaveSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin) return;
+    setSavingSettings(true);
+    try {
+      const payload = {
+        free_trial_days: Math.max(0, Math.floor(Number(settingsForm.free_trial_days) || 0)),
+        monthly_price_bdt: Math.max(0, Number(settingsForm.monthly_price_bdt) || 0),
+        yearly_price_bdt: Math.max(0, Number(settingsForm.yearly_price_bdt) || 0),
+        payment_method_label: settingsForm.payment_method_label.trim(),
+        payment_receiver_number: settingsForm.payment_receiver_number.trim(),
+        support_whatsapp_number: settingsForm.support_whatsapp_number.replace(/\D/g, ''),
+        support_email: settingsForm.support_email.trim(),
+      };
+
+      const { data, error } = await supabase
+        .from('platform_settings')
+        .update(payload)
+        .eq('id', 1)
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', `সেটিংস সেভ করা যায়নি: ${error.message}`);
+        return;
+      }
+
+      if (data) {
+        setSettingsForm(data as PlatformSettings);
+      }
+      await refreshProfile();
+      showToast(
+        'success',
+        'প্ল্যাটফর্ম সেটিংস সফলভাবে সংরক্ষিত হয়েছে — এখন চেকআউট ও নতুন সাইন-আপে তাৎক্ষণিক কার্যকর হবে।'
+      );
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  // Tab 2: Approve / Reject Payments (Super Admin only)
+  const handleCopyTrx = async (trxId: string) => {
+    try {
+      await navigator.clipboard.writeText(trxId);
+      setCopiedTrxId(trxId);
+      window.setTimeout(() => setCopiedTrxId(null), 2000);
+    } catch {
+      // Ignore clipboard error
+    }
+  };
+
+  const handleApprovePayment = async (req: AdminPaymentRequest) => {
+    if (!isSuperAdmin) return;
+    setProcessingPaymentId(req.id);
+    try {
+      const { error } = await supabase.rpc('approve_verified_payment_request', {
+        p_request_id: req.id,
+        p_mode: 'manual_admin',
+      });
+
+      if (error) {
+        showToast('error', `অ্যাপ্রুভ করা যায়নি: ${error.message}`);
+        return;
+      }
+
+      showToast(
+        'success',
+        `TrxID ${req.trx_id} অনুমোদিত হয়েছে এবং ${req.user_email}-এর মেয়াদ +${req.plan_months * 30} দিন বাড়ানো হয়েছে।`
+      );
+      await Promise.all([loadAdminData(), refreshProfile()]);
+    } finally {
+      setProcessingPaymentId(null);
+    }
+  };
+
+  const handleConfirmRejectPayment = async () => {
+    if (!rejectTarget || !isSuperAdmin) return;
+    setProcessingPaymentId(rejectTarget.id);
+    try {
+      const { error } = await supabase
+        .from('payment_requests')
+        .update({
+          status: 'rejected',
+          resolved_at: new Date().toISOString(),
+          admin_note: rejectNote.trim() || null,
+        })
+        .eq('id', rejectTarget.id);
+
+      if (error) {
+        showToast('error', `বাতিল করা যায়নি: ${error.message}`);
+        return;
+      }
+
+      showToast('success', `TrxID ${rejectTarget.trx_id} বাতিল (Rejected) করা হয়েছে।`);
+      setRejectTarget(null);
+      setRejectNote('');
+      await loadAdminData();
+    } finally {
+      setProcessingPaymentId(null);
+    }
+  };
+
+  // Tab 3: Promo Coupons (Super Admin only)
+  const handleCreateCoupon = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin) return;
+    const cleanCode = newCouponCode.trim().toUpperCase();
+    const pct = Number(newCouponDiscount);
+    const maxUses = newCouponMaxUses.trim()
+      ? Math.max(1, Math.floor(Number(newCouponMaxUses)))
+      : null;
+    const expiresIso = newCouponExpiresAt.trim()
+      ? new Date(newCouponExpiresAt).toISOString()
+      : null;
+
+    if (!cleanCode) {
+      showToast('error', 'অনুগ্রহ করে একটি কুপন কোড লিখুন।');
+      return;
+    }
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+      showToast('error', 'ডিসকাউন্ট অবশ্যই ১ থেকে ১০০ এর মধ্যে হতে হবে।');
+      return;
+    }
+
+    setCreatingCoupon(true);
+    try {
+      const { error } = await supabase.from('promo_coupons').insert({
+        code: cleanCode,
+        discount_percent: pct,
+        max_uses: maxUses,
+        expires_at: expiresIso,
+        is_active: newCouponActive,
+      });
+
+      if (error) {
+        showToast(
+          'error',
+          error.code === '23505'
+            ? 'এই কুপন কোডটি ইতিমধ্যেই বিদ্যমান।'
+            : `কুপন তৈরি করা যায়নি: ${error.message}`
+        );
+        return;
+      }
+
+      setNewCouponCode('');
+      setNewCouponDiscount('20');
+      setNewCouponMaxUses('');
+      setNewCouponExpiresAt('');
+      setNewCouponActive(true);
+      showToast('success', `নতুন কুপন ${cleanCode} (${pct}% ছাড়) তৈরি হয়েছে।`);
+      await loadAdminData();
+    } finally {
+      setCreatingCoupon(false);
+    }
+  };
+
+  const handleToggleCouponActive = async (coupon: PromoCouponRecord) => {
+    if (!isSuperAdmin) return;
+    setBusyCouponId(coupon.id);
+    try {
+      const { error } = await supabase
+        .from('promo_coupons')
+        .update({ is_active: !coupon.is_active })
+        .eq('id', coupon.id);
+
+      if (error) {
+        showToast('error', `স্ট্যাটাস পরিবর্তন করা যায়নি: ${error.message}`);
+        return;
+      }
+      setCoupons((prev) =>
+        prev.map((c) => (c.id === coupon.id ? { ...c, is_active: !coupon.is_active } : c))
+      );
+      showToast(
+        'success',
+        `কুপন ${coupon.code} ${!coupon.is_active ? 'সক্রিয়' : 'নিষ্ক্রিয়'} করা হয়েছে।`
+      );
+    } finally {
+      setBusyCouponId(null);
+    }
+  };
+
+  const handleDeleteCoupon = async (coupon: PromoCouponRecord) => {
+    if (!isSuperAdmin) return;
+    setBusyCouponId(coupon.id);
+    try {
+      const { error } = await supabase.from('promo_coupons').delete().eq('id', coupon.id);
+      if (error) {
+        showToast('error', `কুপন মুছে ফেলা যায়নি: ${error.message}`);
+        return;
+      }
+      setCoupons((prev) => prev.filter((c) => c.id !== coupon.id));
+      showToast('success', `কুপন ${coupon.code} ডিলিট করা হয়েছে।`);
+    } finally {
+      setBusyCouponId(null);
+    }
+  };
+
+  // Tab 4: User Day Adjustments, Grant Free Access, Role Toggle & Delete
+  const handleAdjustUserDays = async (targetUser: UserProfile, deltaDays: number) => {
+    if (!Number.isFinite(deltaDays) || deltaDays === 0) return;
+    setBusyUserId(targetUser.id);
+    try {
+      const nowMs = Date.now();
+      const subMs = targetUser.subscription_ends_at ? Date.parse(targetUser.subscription_ends_at) : 0;
+      const baseMs = Number.isFinite(subMs) && subMs > nowMs ? subMs : nowMs;
+      const nextMs = baseMs + deltaDays * 86_400_000;
+      const nextIso = new Date(nextMs).toISOString();
+
+      const updateFields: Partial<UserProfile> = {
+        subscription_ends_at: nextIso,
+      };
+      if (deltaDays < 0 && nextMs <= nowMs) {
+        updateFields.trial_ends_at = new Date(nowMs - 1000).toISOString();
+      }
+
+      const { error } = await supabase
+        .from('user_profiles')
+        .update(updateFields)
+        .eq('id', targetUser.id);
+
+      if (error) {
+        showToast('error', `মেয়াদ আপডেট করা যায়নি: ${error.message}`);
+        return;
+      }
+
+      setCustomDaysByUser((prev) => ({ ...prev, [targetUser.id]: '' }));
+      showToast(
+        'success',
+        `${targetUser.email}-এর সাবস্ক্রিপশন ${deltaDays > 0 ? `+${deltaDays}` : deltaDays} দিন আপডেট হয়েছে।`
+      );
+      await Promise.all([loadAdminData(), refreshProfile()]);
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleOpenGrantModal = (targetUser: UserProfile) => {
+    setGrantUser(targetUser);
+    setGrantField('trial_ends_at');
+    setGrantExpiryInput(toLocalDateTimeInputValue(new Date(Date.now() + 7 * 86_400_000)));
+  };
+
+  const handleApplyGrantPreset = (days: number) => {
+    setGrantExpiryInput(toLocalDateTimeInputValue(new Date(Date.now() + days * 86_400_000)));
+  };
+
+  const handleConfirmGrantAccess = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!grantUser) return;
+    const parsed = new Date(grantExpiryInput);
+    if (Number.isNaN(parsed.getTime())) {
+      showToast('error', 'সঠিক মেয়াদ উত্তীর্ণের তারিখ ও সময় নির্বাচন করুন।');
+      return;
+    }
+
+    setBusyUserId(grantUser.id);
+    try {
+      const targetIso = parsed.toISOString();
+      const { error } = await supabase
+        .from('user_profiles')
+        .update({ [grantField]: targetIso })
+        .eq('id', grantUser.id);
+
+      if (error) {
+        showToast('error', `ফ্রি অ্যাক্সেস প্রদান করা যায়নি: ${error.message}`);
+        return;
+      }
+
+      showToast(
+        'success',
+        `${grantUser.email}-কে ${formatBstDate(targetIso)} পর্যন্ত ফুল অ্যাক্সেস দেওয়া হয়েছে।`
+      );
+      setGrantUser(null);
+      await Promise.all([loadAdminData(), refreshProfile()]);
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleRevokeUserAccess = async (targetUser: UserProfile) => {
+    setBusyUserId(targetUser.id);
+    try {
+      const pastIso = new Date(Date.now() - 1000).toISOString();
+      const { error } = await supabase
+        .from('user_profiles')
+        .update({
+          subscription_ends_at: null,
+          trial_ends_at: pastIso,
+        })
+        .eq('id', targetUser.id);
+
+      if (error) {
+        showToast('error', `অ্যাক্সেস রিসেট করা যায়নি: ${error.message}`);
+        return;
+      }
+
+      showToast('success', `${targetUser.email}-এর প্রো ও ট্রায়াল অ্যাক্সেস রিসেট করা হয়েছে।`);
+      await Promise.all([loadAdminData(), refreshProfile()]);
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleConfirmRoleUpdate = async () => {
+    if (!roleModalUser || !isSuperAdmin) return;
+    const isProtected = roleModalUser.email.trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
+    if (isProtected || roleModalUser.id === user.id) {
+      showToast('error', 'সুরক্ষিত ওনার বা নিজের রোল পরিবর্তন করা যাবে না।');
+      setRoleModalUser(null);
+      return;
+    }
+
+    setBusyUserId(roleModalUser.id);
+    try {
+      const { error } = await supabase
+        .from('user_profiles')
+        .update({ role: selectedNewRole })
+        .eq('id', roleModalUser.id);
+
+      if (error) {
+        showToast('error', `রোল আপডেট করা যায়নি: ${error.message}`);
+        return;
+      }
+
+      showToast('success', `${roleModalUser.email}-এর রোল এখন ${selectedNewRole}।`);
+      setRoleModalUser(null);
+      await loadAdminData();
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteConfirmUser || !isSuperAdmin) return;
+    const isProtected = deleteConfirmUser.email.trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
+    if (isProtected || deleteConfirmUser.id === user.id) {
+      showToast('error', 'সুরক্ষিত ওনার বা নিজের অ্যাকাউন্ট ডিলিট করা যাবে না।');
+      setDeleteConfirmUser(null);
+      return;
+    }
+
+    setBusyUserId(deleteConfirmUser.id);
+    try {
+      const { error } = await supabase
+        .from('user_profiles')
+        .delete()
+        .eq('id', deleteConfirmUser.id);
+
+      if (error) {
+        showToast('error', `ব্যবহারকারী ডিলিট করা যায়নি: ${error.message}`);
+        return;
+      }
+
+      showToast('success', `${deleteConfirmUser.email}-এর প্রোফাইল ডিলিট করা হয়েছে।`);
+      setDeleteConfirmUser(null);
+      await loadAdminData();
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  return (
+    <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 space-y-6">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-0.5 rounded-full border ${
+                isSuperAdmin
+                  ? 'text-indigo-800 bg-indigo-50 border-indigo-200'
+                  : 'text-sky-800 bg-sky-50 border-sky-200'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>{isSuperAdmin ? 'Super Admin' : 'Admin (Limited)'}</span>
+            </span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-2">
+            MukiSoft Stock AI — অ্যাডমিন কন্ট্রোল প্যানেল
+          </h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            {isSuperAdmin
+              ? 'প্ল্যাটফর্মের মূল্য, ফ্রি ট্রায়াল, প্রোমো কুপন, ব্যবহারকারী এবং পেমেন্ট অনুমোদন নিয়ন্ত্রণ করুন।'
+              : 'ব্যবহারকারীদের খুঁজুন, সাময়িক ফ্রি অ্যাক্সেস দিন এবং পেমেন্ট রিকোয়েস্ট পর্যবেক্ষণ করুন।'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 self-start md:self-center">
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>ইউজার ড্যাশবোর্ড</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => void loadAdminData()}
+            disabled={dataLoading}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${dataLoading ? 'animate-spin' : ''}`} />
+            <span>রিফ্রেশ ডেটা</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Feedback Toast / Error */}
+      {toast && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs sm:text-sm font-semibold ${
+            toast.tone === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {toast.tone === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+            )}
+            <span>{toast.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="p-1 rounded-md hover:bg-black/5 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {loadError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs sm:text-sm font-semibold text-rose-800">
+          {loadError}
+        </div>
+      )}
+
+      {/* 4 Executive KPI Cards */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>মোট নিবন্ধিত ব্যবহারকারী</span>
+            <Users className="w-4 h-4 text-blue-700" />
+          </div>
+          <div className="text-3xl font-extrabold text-slate-900 font-mono-num">
+            {toBanglaDigits(kpis.totalUsers)}
+          </div>
+          <div className="text-[11px] text-slate-500">Total Registered Users</div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>সক্রিয় ফ্রি ট্রায়াল</span>
+            <Clock className="w-4 h-4 text-sky-600" />
+          </div>
+          <div className="text-3xl font-extrabold text-sky-700 font-mono-num">
+            {toBanglaDigits(kpis.activeTrials)}
+          </div>
+          <div className="text-[11px] text-slate-500">Active Free Trials (Non-Paid)</div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>সক্রিয় পেইড সাবস্ক্রাইবার</span>
+            <Crown className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="text-3xl font-extrabold text-emerald-700 font-mono-num">
+            {toBanglaDigits(kpis.activePaid)}
+          </div>
+          <div className="text-[11px] text-slate-500">Active Paid Subscribers</div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>পেন্ডিং রিকোয়েস্ট ও আয়</span>
+            <CreditCard className="w-4 h-4 text-amber-600" />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-3xl font-extrabold text-amber-700 font-mono-num">
+              {toBanglaDigits(kpis.pendingCount)}
+            </span>
+            <span className="text-sm font-extrabold text-emerald-700 font-mono-num">
+              ৳ {toBanglaDigits(kpis.approvedRevenueBdt)}
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-500">
+            Pending ({kpis.pendingCount}) · Approved Revenue ({kpis.approvedCount} txns)
+          </div>
+        </div>
+      </section>
+
+      {/* Main Navigation Tabs */}
+      <section className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+        <div className="border-b border-slate-200 bg-slate-50/70 px-3 sm:px-6 pt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('users')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+              activeTab === 'users'
+                ? 'border-blue-700 text-blue-700 bg-white rounded-t-xl'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>ব্যবহারকারী তালিকা ({toBanglaDigits(users.length)})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('payments')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+              activeTab === 'payments'
+                ? 'border-blue-700 text-blue-700 bg-white rounded-t-xl'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>পেমেন্ট রিকোয়েস্ট (Payments)</span>
+            {kpis.pendingCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 font-mono-num">
+                {toBanglaDigits(kpis.pendingCount)}
+              </span>
+            )}
+          </button>
+
+          {isSuperAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+                  activeTab === 'settings'
+                    ? 'border-blue-700 text-blue-700 bg-white rounded-t-xl'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Settings className="w-4 h-4" />
+                <span>প্ল্যাটফর্ম সেটিংস (Settings)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('coupons')}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+                  activeTab === 'coupons'
+                    ? 'border-blue-700 text-blue-700 bg-white rounded-t-xl'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Tag className="w-4 h-4" />
+                <span>প্রোমো কুপন ({toBanglaDigits(coupons.length)})</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* TAB 1: PLATFORM SETTINGS (Super Admin only) */}
+        {activeTab === 'settings' && isSuperAdmin && (
+          <form onSubmit={handleSaveSettings} className="p-5 sm:p-7 max-w-3xl space-y-6">
+            <div className="space-y-1">
+              <h2 className="text-lg font-bold text-slate-900">
+                মূল্য, ফ্রি ট্রায়াল এবং পেমেন্ট সেটিংস
+              </h2>
+              <p className="text-xs text-slate-500">
+                এখানে করা যেকোনো পরিবর্তন সাথে সাথে নতুন সাইন-আপ, হোমপেজ এবং চেকআউট মডালে প্রদর্শিত হবে।
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  ফ্রি ট্রায়াল (দিন) · Free Trial Days
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  required
+                  value={settingsForm.free_trial_days}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({
+                      ...s,
+                      free_trial_days: Number(e.target.value),
+                    }))
+                  }
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono-num text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  মাসিক মূল্য (BDT) · Monthly Price
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  required
+                  value={settingsForm.monthly_price_bdt}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({
+                      ...s,
+                      monthly_price_bdt: Number(e.target.value),
+                    }))
+                  }
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono-num text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  বার্ষিক মূল্য (BDT) · Yearly Price
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  required
+                  value={settingsForm.yearly_price_bdt}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({
+                      ...s,
+                      yearly_price_bdt: Number(e.target.value),
+                    }))
+                  }
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono-num text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  পেমেন্ট মাধ্যমের লেবেল · Payment Method Label
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={settingsForm.payment_method_label}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({ ...s, payment_method_label: e.target.value }))
+                  }
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Send Money রিসিভার নম্বর · Receiver Number
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={settingsForm.payment_receiver_number}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({ ...s, payment_receiver_number: e.target.value }))
+                  }
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono-num text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  সাপোর্ট WhatsApp নম্বর (880... ফরম্যাট)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={settingsForm.support_whatsapp_number}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({ ...s, support_whatsapp_number: e.target.value }))
+                  }
+                  placeholder="8801303595062"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono-num text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  সাপোর্ট ইমেইল · Support Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={settingsForm.support_email}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({ ...s, support_email: e.target.value }))
+                  }
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 flex items-center justify-between gap-4">
+              <span className="text-[11px] text-slate-500">
+                সর্বশেষ আপডেট: {formatBstDate(settingsForm.updated_at)}
+              </span>
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold cursor-pointer"
+              >
+                {savingSettings ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>সংরক্ষণ হচ্ছে...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    <span>সেটিংস সেভ করুন</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* TAB 2: PAYMENT REQUESTS */}
+        {activeTab === 'payments' && (
+          <div className="p-4 sm:p-6 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { key: 'all', label: `All (${payments.length})` },
+                    { key: 'pending', label: `Pending (${kpis.pendingCount})` },
+                    { key: 'approved', label: `Approved (${kpis.approvedCount})` },
+                    { key: 'rejected', label: `Rejected (${kpis.rejectedCount})` },
+                  ] as { key: PaymentFilter; label: string }[]
+                ).map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setPaymentFilter(f.key)}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                      paymentFilter === f.key
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-full lg:w-80">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={paymentSearch}
+                  onChange={(e) => setPaymentSearch(e.target.value)}
+                  placeholder="Email, Sender বা TrxID খুঁজুন..."
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3.5 py-2 text-xs sm:text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+              </div>
+            </div>
+
+            {filteredPayments.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-8 text-center text-xs text-slate-500">
+                এই ফিল্টারে কোনো পেমেন্ট রিকোয়েস্ট পাওয়া যায়নি।
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                      <th className="py-3 px-3.5">User &amp; Sender</th>
+                      <th className="py-3 px-3.5">TrxID</th>
+                      <th className="py-3 px-3.5">Plan &amp; Amount</th>
+                      <th className="py-3 px-3.5">Coupon</th>
+                      <th className="py-3 px-3.5">Status / Mode</th>
+                      <th className="py-3 px-3.5">Time (BST)</th>
+                      <th className="py-3 px-3.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {filteredPayments.map((req) => {
+                      const isBusy = processingPaymentId === req.id;
+                      return (
+                        <tr key={req.id} className="hover:bg-slate-50/60">
+                          <td className="py-3 px-3.5 align-top">
+                            <div className="font-semibold text-slate-900">{req.user_email}</div>
+                            <div className="text-[11px] font-mono-num text-slate-500 mt-0.5">
+                              {req.sender_number}
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-3.5 align-top">
+                            <div className="inline-flex items-center gap-1.5">
+                              <span className="font-extrabold font-mono-num text-slate-900">
+                                {req.trx_id}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyTrx(req.trx_id)}
+                                title="Copy TrxID"
+                                className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-700 cursor-pointer"
+                              >
+                                {copiedTrxId === req.trx_id ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-3.5 align-top font-mono-num">
+                            <div className="font-bold text-emerald-700">
+                              ৳ {req.final_amount_bdt} ({req.plan_months}m)
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Base ৳{req.base_amount_bdt}
+                              {req.discount_amount_bdt > 0 ? ` · -৳${req.discount_amount_bdt}` : ''}
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-3.5 align-top">
+                            {req.coupon_code ? (
+                              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-bold font-mono-num">
+                                {req.coupon_code}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-3.5 align-top space-y-1">
+                            <div>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                  req.status === 'approved'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : req.status === 'rejected'
+                                      ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}
+                              >
+                                {req.status}
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-mono-num text-slate-500">
+                              mode: {req.verification_mode}
+                            </div>
+                            {req.admin_note && (
+                              <div className="text-[10px] text-slate-600 max-w-[160px] truncate" title={req.admin_note}>
+                                {req.admin_note}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-3.5 align-top text-[11px] text-slate-600 whitespace-nowrap">
+                            <div>{formatBstDate(req.created_at)}</div>
+                            {req.resolved_at && (
+                              <div className="text-[10px] text-slate-400">
+                                Res: {formatBstDate(req.resolved_at)}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-3.5 align-top text-right whitespace-nowrap">
+                            {req.status === 'pending' ? (
+                              isSuperAdmin ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleApprovePayment(req)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer"
+                                  >
+                                    {isBusy ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <CheckCircle2 className="w-3 h-3" />
+                                    )}
+                                    <span>Approve / অ্যাপ্রুভ</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setRejectTarget(req);
+                                      setRejectNote('');
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 text-[11px] font-bold cursor-pointer"
+                                  >
+                                    <XCircle className="w-3 h-3" />
+                                    <span>Reject</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                                  <Lock className="w-3 h-3" />
+                                  <span>Super Admin Only</span>
+                                </span>
+                              )
+                            ) : (
+                              <span className="text-[11px] text-slate-400">সম্পন্ন</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: PROMO COUPON MANAGER (Super Admin only) */}
+        {activeTab === 'coupons' && isSuperAdmin && (
+          <div className="p-4 sm:p-6 space-y-6">
+            <form
+              onSubmit={handleCreateCoupon}
+              className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-4"
+            >
+              <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Plus className="w-4 h-4 text-blue-700" />
+                <span>নতুন প্রোমো কুপন তৈরি করুন</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    কুপন কোড *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newCouponCode}
+                    onChange={(e) => setNewCouponCode(e.target.value.toUpperCase())}
+                    placeholder="NISHAT20"
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-mono-num uppercase outline-none focus:border-blue-700"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    ডিসকাউন্ট (%) *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    required
+                    value={newCouponDiscount}
+                    onChange={(e) => setNewCouponDiscount(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-mono-num outline-none focus:border-blue-700"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    সর্বোচ্চ ব্যবহার (ফাঁকা = অসীম)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={newCouponMaxUses}
+                    onChange={(e) => setNewCouponMaxUses(e.target.value)}
+                    placeholder="Unlimited"
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-mono-num outline-none focus:border-blue-700"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    মেয়াদ শেষ (ফাঁকা = আজীবন)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={newCouponExpiresAt}
+                    onChange={(e) => setNewCouponExpiresAt(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none focus:border-blue-700"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newCouponActive}
+                      onChange={(e) => setNewCouponActive(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                    />
+                    <span>Active</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={creatingCoupon}
+                    className="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    {creatingCoupon ? 'তৈরি হচ্ছে...' : 'কুপন যোগ করুন'}
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {coupons.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+                কোনো প্রোমো কুপন তৈরি করা হয়নি।
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                      <th className="py-3 px-4">Code</th>
+                      <th className="py-3 px-4">Discount</th>
+                      <th className="py-3 px-4">Usage</th>
+                      <th className="py-3 px-4">Expires</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {coupons.map((c) => {
+                      const isExpired = Boolean(c.expires_at && Date.parse(c.expires_at) <= Date.now());
+                      const isBusy = busyCouponId === c.id;
+                      return (
+                        <tr key={c.id} className="hover:bg-slate-50/60">
+                          <td className="py-3 px-4 font-extrabold font-mono-num text-slate-900">
+                            {c.code}
+                          </td>
+                          <td className="py-3 px-4 font-bold text-emerald-700 font-mono-num">
+                            -{c.discount_percent}%
+                          </td>
+                          <td className="py-3 px-4 font-mono-num text-slate-700">
+                            {c.used_count} / {c.max_uses === null ? '∞' : c.max_uses}
+                          </td>
+                          <td className="py-3 px-4 text-[11px] text-slate-600">
+                            {c.expires_at ? (
+                              <span className={isExpired ? 'text-rose-700 font-semibold' : ''}>
+                                {formatBstDate(c.expires_at)} {isExpired ? '(Expired)' : ''}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Never expires</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleToggleCouponActive(c)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${
+                                c.is_active
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  c.is_active ? 'bg-emerald-500' : 'bg-slate-400'
+                                }`}
+                              />
+                              <span>{c.is_active ? 'Active' : 'Inactive'}</span>
+                            </button>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleDeleteCoupon(c)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: USER DIRECTORY & GRANT FREE ACCESS */}
+        {activeTab === 'users' && (
+          <div className="p-4 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-slate-600">
+                মোট {toBanglaDigits(filteredUsers.length)} জন ব্যবহারকারী প্রদর্শিত হচ্ছে
+              </div>
+              <div className="relative w-full sm:w-96">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Gmail/ইমেইল, নাম বা প্রেরক ফোন নম্বর দিয়ে খুঁজুন..."
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3.5 py-2 text-xs sm:text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                    <th className="py-3 px-3.5">User</th>
+                    <th className="py-3 px-3.5">Role</th>
+                    <th className="py-3 px-3.5">Trial Ends</th>
+                    <th className="py-3 px-3.5">Subscription Ends</th>
+                    <th className="py-3 px-3.5">Remaining</th>
+                    <th className="py-3 px-3.5 text-right">Controls</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {filteredUsers.map((u) => {
+                    const rem = computeUserRemainingDays(u, Date.now());
+                    const phones = senderNumbersByUserId.get(u.id) || [];
+                    const isSelf = u.id === user.id;
+                    const isProtectedOwner =
+                      u.email.trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
+                    const isBusy = busyUserId === u.id;
+                    const customVal = customDaysByUser[u.id] ?? '';
+
+                    return (
+                      <tr key={u.id} className="hover:bg-slate-50/60">
+                        <td className="py-3 px-3.5 align-top">
+                          <div className="font-bold text-slate-900">
+                            {u.full_name || '—'}{' '}
+                            {isSelf && (
+                              <span className="text-[10px] font-bold text-blue-700">(You)</span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-600">{u.email}</div>
+                          {phones.length > 0 && (
+                            <div className="text-[10px] font-mono-num text-slate-400 mt-0.5">
+                              Phone: {phones.join(', ')}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-3.5 align-top">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                              u.role === 'super_admin'
+                                ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                : u.role === 'admin'
+                                  ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {(u.role === 'super_admin' || u.role === 'admin') && (
+                              <ShieldCheck className="w-3 h-3" />
+                            )}
+                            <span>{u.role}</span>
+                          </span>
+                          {isProtectedOwner && (
+                            <div className="text-[10px] text-indigo-700 font-semibold mt-0.5">
+                              Protected Owner
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-3.5 align-top text-[11px] text-slate-600 whitespace-nowrap">
+                          {formatBstDate(u.trial_ends_at)}
+                        </td>
+
+                        <td className="py-3 px-3.5 align-top text-[11px] text-slate-600 whitespace-nowrap">
+                          {formatBstDate(u.subscription_ends_at)}
+                        </td>
+
+                        <td className="py-3 px-3.5 align-top whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold font-mono-num border ${
+                              rem.kind === 'paid'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : rem.kind === 'trial'
+                                  ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                            }`}
+                          >
+                            <Calendar className="w-3 h-3" />
+                            <span>
+                              {rem.days}d ({rem.kind})
+                            </span>
+                          </span>
+                        </td>
+
+                        <td className="py-3 px-3.5 align-top">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleOpenGrantModal(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              <Gift className="w-3 h-3" />
+                              <span>ফ্রি অ্যাক্সেস দিন</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleAdjustUserDays(u, 7)}
+                              className="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold cursor-pointer"
+                            >
+                              +7d
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleAdjustUserDays(u, 30)}
+                              className="px-2 py-1 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-bold cursor-pointer"
+                            >
+                              +30d
+                            </button>
+
+                            <div className="inline-flex items-center border border-slate-300 rounded-md overflow-hidden bg-white">
+                              <input
+                                type="number"
+                                value={customVal}
+                                onChange={(e) =>
+                                  setCustomDaysByUser((prev) => ({
+                                    ...prev,
+                                    [u.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="+/-"
+                                className="w-12 px-1.5 py-1 text-[11px] font-mono-num text-center outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={isBusy || !customVal.trim()}
+                                onClick={() => void handleAdjustUserDays(u, Number(customVal))}
+                                className="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                Set
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleRevokeUserAccess(u)}
+                              title="Revoke / Reset Access"
+                              className="px-2 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Reset
+                            </button>
+
+                            {isSuperAdmin && !isProtectedOwner && !isSelf && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setRoleModalUser(u);
+                                    setSelectedNewRole(u.role === 'admin' ? 'user' : 'admin');
+                                  }}
+                                  className="px-2 py-1 rounded-md border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[11px] font-bold cursor-pointer"
+                                >
+                                  Role
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setDeleteConfirmUser(u)}
+                                  title="Delete User Profile"
+                                  className="p-1 rounded-md border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Grant Free Access Until Exact Date & Time Modal */}
+      {grantUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmGrantAccess}
+            className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Gift className="w-4 h-4 text-blue-700" />
+                  <span>Grant Free Access / ফ্রি অ্যাক্সেস দিন</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">{grantUser.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGrantUser(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-slate-700">দ্রুত মেয়াদ নির্বাচন (Presets):</div>
+              <div className="grid grid-cols-4 gap-2">
+                {[3, 7, 15, 30].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => handleApplyGrantPreset(d)}
+                    className="py-1.5 px-2 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-bold cursor-pointer"
+                  >
+                    +{d}d
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                কোন ফিল্ড আপডেট হবে? (Access Type)
+              </label>
+              <select
+                value={grantField}
+                onChange={(e) =>
+                  setGrantField(e.target.value as 'trial_ends_at' | 'subscription_ends_at')
+                }
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-700"
+              >
+                <option value="trial_ends_at">Free Trial (trial_ends_at)</option>
+                <option value="subscription_ends_at">Pro Access (subscription_ends_at)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                মেয়াদ শেষ হওয়ার তারিখ ও সময় (Expiry Date &amp; Time) *
+              </label>
+              <input
+                type="datetime-local"
+                required
+                value={grantExpiryInput}
+                onChange={(e) => setGrantExpiryInput(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                নির্ধারিত সময় পার হলেই ব্যবহারকারীর ফুল অ্যাক্সেস স্বয়ংক্রিয়ভাবে বন্ধ হয়ে যাবে।
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setGrantUser(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                বাতিল
+              </button>
+              <button
+                type="submit"
+                disabled={busyUserId === grantUser.id}
+                className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                {busyUserId === grantUser.id ? 'সংরক্ষণ হচ্ছে...' : 'অ্যাক্সেস চালু করুন'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Reject Payment Confirmation Modal */}
+      {rejectTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-base font-bold text-slate-900">
+                পেমেন্ট রিকোয়েস্ট বাতিল (Reject) করুন
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              TrxID <strong className="font-mono-num text-slate-900">{rejectTarget.trx_id}</strong> ({rejectTarget.user_email}) বাতিল করতে চাইলে নিচে ঐচ্ছিক কারণ লিখুন:
+            </p>
+            <textarea
+              rows={3}
+              value={rejectNote}
+              onChange={(e) => setRejectNote(e.target.value)}
+              placeholder="যেমন: TrxID পাওয়া যায়নি বা টাকা কম পাঠানো হয়েছে..."
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 outline-none focus:border-rose-600 focus:bg-white"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                ফিরে যান
+              </button>
+              <button
+                type="button"
+                disabled={processingPaymentId === rejectTarget.id}
+                onClick={() => void handleConfirmRejectPayment()}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                {processingPaymentId === rejectTarget.id ? 'বাতিল হচ্ছে...' : 'Reject নিশ্চিত করুন'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Role Management Modal (Super Admin only) */}
+      {roleModalUser && isSuperAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900">
+              ব্যবহারকারীর রোল পরিবর্তন (Role Management)
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              <strong className="text-slate-900">{roleModalUser.email}</strong>-এর নতুন রোল নির্বাচন করুন:
+            </p>
+            <select
+              value={selectedNewRole}
+              onChange={(e) => setSelectedNewRole(e.target.value as UserRole)}
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-700"
+            >
+              <option value="user">user (Regular User)</option>
+              <option value="admin">admin (Simple Admin — User Search &amp; Grant Access)</option>
+              <option value="super_admin">super_admin (Full Control)</option>
+            </select>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRoleModalUser(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={busyUserId === roleModalUser.id}
+                onClick={() => void handleConfirmRoleUpdate()}
+                className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                রোল সেভ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete User Confirmation Modal (Super Admin only) */}
+      {deleteConfirmUser && isSuperAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <h3 className="text-base font-bold text-rose-700">
+              ব্যবহারকারী ডিলিট নিশ্চিতকরণ
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              আপনি কি নিশ্চিতভাবে <strong className="text-slate-900">{deleteConfirmUser.email}</strong>-এর প্রোফাইল ও সংশ্লিষ্ট ওয়াচলিস্ট/পেমেন্ট রেকর্ড ডিলিট করতে চান?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmUser(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={busyUserId === deleteConfirmUser.id}
+                onClick={() => void handleConfirmDeleteUser()}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                হ্যাঁ, ডিলিট করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}

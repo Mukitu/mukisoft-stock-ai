@@ -5,13 +5,14 @@ import type { Exchange, TerminalTimeframe } from '../types/market';
 import { useMarketTerminalHistory } from '../hooks/useMarketQueries';
 import { useFreeQuota } from '../hooks/useFreeQuota';
 import { isSymbolAlreadyUnlocked } from '../services/quotaService';
-import { FreeQuotaPaywallModal } from '../components/bdapps/FreeQuotaPaywallModal';
+import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
+import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
+import { WatchlistButton } from '../components/watchlist/WatchlistButton';
+import { useAuth } from '../context/AuthContext';
 import {
   TradingViewTerminal,
   type TerminalIndicatorToggles,
 } from '../components/charts/TradingViewTerminal';
-import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
-import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
 import { buildStructuredBanglaReport, toBanglaDigits } from '../utils/quantConsensus';
 import { buildTimeframeOhlcv } from '../utils/chartTimeframes';
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
@@ -29,13 +30,12 @@ export function MarketTerminalPage() {
   const initialSymbol = (searchParams.get('symbol') || '').trim().toUpperCase();
   const initialExchange: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
 
+  const { openUpgradeModal } = useAuth();
   const {
     quota,
     isSubscribed,
-    liveResetSeconds,
     authorizeSymbolAnalysis,
     canAnalyzeWithoutModal,
-    markSubscribed,
   } = useFreeQuota();
 
   const [exchange, setExchange] = useState<Exchange>(initialExchange);
@@ -51,7 +51,6 @@ export function MarketTerminalPage() {
   const attemptedConsumeRef = useRef<string>('');
   const [timeframe, setTimeframe] = useState<TerminalTimeframe>('1D');
   const [resetCounter, setResetCounter] = useState(0);
-  const [paywallOpen, setPaywallOpen] = useState(false);
   const [pendingReportRedirect, setPendingReportRedirect] = useState(false);
   const [isCheckingReportQuota, setIsCheckingReportQuota] = useState(false);
 
@@ -139,7 +138,7 @@ export function MarketTerminalPage() {
 
     if (!canAnalyzeWithoutModal(targetSym)) {
       setPendingReportRedirect(true);
-      setPaywallOpen(true);
+      openUpgradeModal(targetSym);
       return;
     }
 
@@ -148,7 +147,7 @@ export function MarketTerminalPage() {
       const check = await authorizeSymbolAnalysis(targetSym);
       if (!check.allowed) {
         setPendingReportRedirect(true);
-        setPaywallOpen(true);
+        openUpgradeModal(targetSym);
         return;
       }
       navigate(`/analyzer?symbol=${encodeURIComponent(targetSym)}&exchange=${exchange}`);
@@ -157,16 +156,12 @@ export function MarketTerminalPage() {
     }
   };
 
-  const handleModalSubscribed = () => {
-    markSubscribed();
-    setPaywallOpen(false);
-    if (pendingReportRedirect && symbol) {
+  useEffect(() => {
+    if (isSubscribed && pendingReportRedirect && symbol) {
       setPendingReportRedirect(false);
       navigate(`/analyzer?symbol=${encodeURIComponent(symbol)}&exchange=${exchange}`);
-    } else {
-      setPendingReportRedirect(false);
     }
-  };
+  }, [isSubscribed, pendingReportRedirect, symbol, exchange, navigate]);
 
   const toggleKey = (key: keyof TerminalIndicatorToggles) => {
     setToggles((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -294,14 +289,17 @@ export function MarketTerminalPage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setResetCounter((c) => c + 1)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 cursor-pointer whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Zoom</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {symbol && <WatchlistButton ticker={symbol} variant="compact" />}
+            <button
+              type="button"
+              onClick={() => setResetCounter((c) => c + 1)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Zoom</span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -347,7 +345,7 @@ export function MarketTerminalPage() {
               type="button"
               onClick={() => {
                 setPendingReportRedirect(false);
-                setPaywallOpen(true);
+                openUpgradeModal(symbol || undefined);
               }}
               aria-label="টেকনিক্যাল কনসেনসাস আনলক করতে সাবস্ক্রাইব করুন"
               className="absolute inset-0 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-2 cursor-pointer hover:bg-white/40 transition-colors"
@@ -374,7 +372,7 @@ export function MarketTerminalPage() {
               type="button"
               onClick={() => {
                 setPendingReportRedirect(false);
-                setPaywallOpen(true);
+                openUpgradeModal(symbol || undefined);
               }}
               aria-label="রেজিস্ট্যান্স (R1) আনলক করতে সাবস্ক্রাইব করুন"
               className="absolute inset-0 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-2 cursor-pointer hover:bg-white/40 transition-colors"
@@ -401,7 +399,7 @@ export function MarketTerminalPage() {
               type="button"
               onClick={() => {
                 setPendingReportRedirect(false);
-                setPaywallOpen(true);
+                openUpgradeModal(symbol || undefined);
               }}
               aria-label="সাপোর্ট (S1) আনলক করতে সাবস্ক্রাইব করুন"
               className="absolute inset-0 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-2 cursor-pointer hover:bg-white/40 transition-colors"
@@ -514,7 +512,7 @@ export function MarketTerminalPage() {
               type="button"
               onClick={() => {
                 setPendingReportRedirect(false);
-                setPaywallOpen(true);
+                openUpgradeModal(symbol || undefined);
               }}
               aria-label="রিসার্চ সারসংক্ষেপ আনলক করতে সাবস্ক্রাইব করুন"
               className="absolute inset-0 bg-white/60 backdrop-blur-[2px] flex items-center justify-center p-4 text-center cursor-pointer hover:bg-white/50 transition-colors"
@@ -529,18 +527,6 @@ export function MarketTerminalPage() {
       )}
 
       <SelfRiskDisclaimerBanner />
-
-      {/* Tamper-Proof 24-Hour Free Quota Paywall Modal */}
-      <FreeQuotaPaywallModal
-        isOpen={!isSubscribed && paywallOpen}
-        resetInSeconds={liveResetSeconds}
-        requestedSymbol={symbol || undefined}
-        onClose={() => {
-          setPaywallOpen(false);
-          setPendingReportRedirect(false);
-        }}
-        onSubscribed={handleModalSubscribed}
-      />
     </main>
   );
 }

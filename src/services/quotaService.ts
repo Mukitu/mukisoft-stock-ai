@@ -1,32 +1,20 @@
 /**
- * Tamper-Proof 24-Hour Free Analysis Quota Service (Max 2 Free Analyses per 24h).
+ * 24-Hour Free Analysis Quota Service (Max 2 Free Analyses per 24h when not on Trial/Pro).
  * Synchronizes authoritative server-side IP + Device Fingerprint quota state
- * with localStorage so the live Bangla countdown ticks smoothly without flicker,
- * while clearing cookies/localStorage/Incognito immediately re-hydrates from server truth.
+ * with localStorage, and automatically unlocks unlimited access when the user
+ * has an active Supabase Free Trial, Paid Subscription, or Super Admin role.
  */
 
 import { getDeviceFingerprintHash } from '../utils/deviceFingerprint';
 import { toBanglaDigits } from '../utils/quantConsensus';
-import { API_BASE_URL as DEFAULT_API_BASE, getCandidateApiUrls } from '../utils/apiBaseUrl';
-import { BDAPPS_API_BASE, getBdappsSession, isSessionActive } from './bdappsService';
+import { getCandidateApiUrls } from '../utils/apiBaseUrl';
+import { supabase } from '../lib/supabaseClient';
 
 export const FREE_QUOTA_LIMIT = 2;
 export const QUOTA_WINDOW_SECONDS = 86_400; // 24 hours
 export const QUOTA_STORAGE_KEY = 'ms_free_quota_state_v1';
 export const QUOTA_UPDATED_EVENT = 'ms-free-quota-updated';
 export const QUOTA_REQUEST_TIMEOUT_MS = 3_500;
-
-function resolveQuotaEndpointUrl(rawEnvUrl?: string): string {
-  const candidate = String(rawEnvUrl || '').trim();
-  if (!candidate) {
-    return `${BDAPPS_API_BASE}/free_quota.php`;
-  }
-  return candidate.replace(/^https?:\/\/stock\.skillproof\.top(?=\/|$)/i, 'https://www.stock.skillproof.top');
-}
-
-export const QUOTA_ENDPOINT_URL = resolveQuotaEndpointUrl(import.meta.env.VITE_QUOTA_API_URL);
-
-const FALLBACK_QUOTA_ENDPOINT_URL = `${DEFAULT_API_BASE}/api/free-quota`;
 
 export interface FreeQuotaState {
   allowed: boolean;
@@ -47,18 +35,18 @@ export class QuotaExceededError extends Error {
   constructor(quota: FreeQuotaState, message?: string) {
     super(
       message ||
-        'আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে! আনলিমিটেড সফটওয়্যার ড্যাশবোর্ড অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।'
+        'আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে! সম্পূর্ণ অ্যাক্সেস আনলক করতে অ্যাকাউন্টে লগইন বা সাবস্ক্রিপশন করুন।'
     );
     this.name = 'QuotaExceededError';
     this.quota = quota;
   }
 }
 
-export function createDefaultQuotaState(isSubscribed = false): FreeQuotaState {
+export function createDefaultQuotaState(hasFullAccess = false): FreeQuotaState {
   return {
     allowed: true,
-    isSubscribed,
-    unlimited: isSubscribed,
+    isSubscribed: hasFullAccess,
+    unlimited: hasFullAccess,
     limit: FREE_QUOTA_LIMIT,
     windowStart: 0,
     symbols: [],
@@ -110,9 +98,8 @@ export function normalizeQuotaPayload(
   };
 }
 
-export function readStoredQuotaState(): FreeQuotaState {
-  const activeSub = isSessionActive(getBdappsSession());
-  if (activeSub) {
+export function readStoredQuotaState(hasFullAccess = false): FreeQuotaState {
+  if (hasFullAccess) {
     return createDefaultQuotaState(true);
   }
 
@@ -130,7 +117,6 @@ export function readStoredQuotaState(): FreeQuotaState {
       ? parsed.symbols.map((s) => String(s).trim().toUpperCase()).filter(Boolean)
       : [];
 
-    // If the 24-hour window elapsed locally, reset cleanly until server confirms
     if (symbols.length > 0 && currentReset <= 0) {
       return createDefaultQuotaState(false);
     }
@@ -179,10 +165,15 @@ export async function getQuotaRequestHeaders(): Promise<Record<string, string>> 
     'X-Device-Hash': deviceHash,
   };
 
-  const session = getBdappsSession();
-  if (isSessionActive(session)) {
-    if (session.subscriberId) headers['X-Subscriber-Id'] = session.subscriberId;
-    if (session.mobile) headers['X-Subscriber-Mobile'] = session.mobile;
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (session?.access_token) {
+      headers.Authorization = `Bearer ${session.access_token}`;
+    }
+  } catch {
+    // Ignore session lookup errors
   }
 
   return headers;
@@ -191,32 +182,22 @@ export async function getQuotaRequestHeaders(): Promise<Record<string, string>> 
 async function postSingleQuotaUrl(
   url: string,
   body: Record<string, unknown>,
+  authToken?: string,
   timeoutMs = QUOTA_REQUEST_TIMEOUT_MS
 ): Promise<{ status: number; data: Record<string, unknown> } | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  const isPhpEndpoint = url.toLowerCase().includes('.php');
 
   try {
-    const formFields: Record<string, string> = {};
-    for (const [key, val] of Object.entries(body)) {
-      if (val !== undefined && val !== null) {
-        formFields[key] = String(val);
-      }
-    }
-
     const res = await fetch(url, {
       method: 'POST',
       headers: {
-        'Content-Type': isPhpEndpoint
-          ? 'application/x-www-form-urlencoded;charset=UTF-8'
-          : 'application/json',
+        'Content-Type': 'application/json',
         Accept: 'application/json',
         ...(typeof body.deviceHash === 'string' ? { 'X-Device-Hash': body.deviceHash } : {}),
-        ...(typeof body.subscriberId === 'string' ? { 'X-Subscriber-Id': body.subscriberId } : {}),
-        ...(typeof body.mobile === 'string' ? { 'X-Subscriber-Mobile': body.mobile } : {}),
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
       },
-      body: isPhpEndpoint ? new URLSearchParams(formFields).toString() : JSON.stringify(body),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
 
@@ -238,36 +219,21 @@ async function postSingleQuotaUrl(
 
 async function postQuotaEndpoint(
   body: Record<string, unknown>,
+  authToken?: string,
   timeoutMs = QUOTA_REQUEST_TIMEOUT_MS
 ): Promise<{ status: number; data: Record<string, unknown> } | null> {
-  // Primary: fast Render SQLite /api/free-quota (~200ms, strict 3.5s cap) so slow cPanel PHP never stalls /analyzer
   const renderUrls = getCandidateApiUrls('/api/free-quota');
   for (const url of renderUrls) {
-    const res = await postSingleQuotaUrl(url, body, timeoutMs);
+    const res = await postSingleQuotaUrl(url, body, authToken, timeoutMs);
     if (res) return res;
-  }
-
-  // Fallback: cPanel PHP quota endpoint (capped at 3.5s)
-  if (!renderUrls.includes(QUOTA_ENDPOINT_URL)) {
-    const phpRes = await postSingleQuotaUrl(QUOTA_ENDPOINT_URL, body, timeoutMs);
-    if (phpRes) return phpRes;
-  }
-  if (FALLBACK_QUOTA_ENDPOINT_URL !== QUOTA_ENDPOINT_URL && !renderUrls.includes(FALLBACK_QUOTA_ENDPOINT_URL)) {
-    return postSingleQuotaUrl(FALLBACK_QUOTA_ENDPOINT_URL, body, timeoutMs);
   }
   return null;
 }
 
 let _inflightStatusPromise: Promise<FreeQuotaState> | null = null;
 
-/**
- * Fetches authoritative 24-hour quota status from the backend without consuming a credit.
- * Even if localStorage/cookies were cleared, this immediately restores the exact server-side
- * remaining credits and countdown timer for this IP + Device Fingerprint.
- */
-export async function fetchServerQuotaStatus(): Promise<FreeQuotaState> {
-  const session = getBdappsSession();
-  if (isSessionActive(session)) {
+export async function fetchServerQuotaStatus(hasFullAccess = false): Promise<FreeQuotaState> {
+  if (hasFullAccess) {
     return syncQuotaState(createDefaultQuotaState(true));
   }
 
@@ -277,17 +243,23 @@ export async function fetchServerQuotaStatus(): Promise<FreeQuotaState> {
 
   _inflightStatusPromise = (async () => {
     const deviceHash = await getDeviceFingerprintHash();
-    const res = await postQuotaEndpoint({
-      action: 'status',
-      deviceHash,
-    });
+    const {
+      data: { session },
+    } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    const res = await postQuotaEndpoint(
+      {
+        action: 'status',
+        deviceHash,
+      },
+      session?.access_token
+    );
 
     if (res) {
       const normalized = normalizeQuotaPayload(res.data, 'server');
       return syncQuotaState(normalized);
     }
 
-    return readStoredQuotaState();
+    return readStoredQuotaState(false);
   })().finally(() => {
     _inflightStatusPromise = null;
   });
@@ -295,24 +267,27 @@ export async function fetchServerQuotaStatus(): Promise<FreeQuotaState> {
   return _inflightStatusPromise;
 }
 
-/**
- * Checks & consumes 1 credit for `symbol` on the server (or returns allowed: true
- * without consuming a credit if `symbol` was already analyzed in this 24-hour window).
- * Returns allowed: false on the 3rd distinct symbol (HTTP 429).
- */
-export async function authorizeAndConsumeQuota(symbol: string): Promise<FreeQuotaState> {
+export async function authorizeAndConsumeQuota(
+  symbol: string,
+  hasFullAccess = false
+): Promise<FreeQuotaState> {
   const cleanSym = symbol.trim().toUpperCase();
-  const session = getBdappsSession();
-  if (isSessionActive(session)) {
+  if (hasFullAccess) {
     return syncQuotaState(createDefaultQuotaState(true));
   }
 
   const deviceHash = await getDeviceFingerprintHash();
-  const res = await postQuotaEndpoint({
-    action: 'consume',
-    deviceHash,
-    symbol: cleanSym,
-  });
+  const {
+    data: { session },
+  } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+  const res = await postQuotaEndpoint(
+    {
+      action: 'consume',
+      deviceHash,
+      symbol: cleanSym,
+    },
+    session?.access_token
+  );
 
   if (res) {
     const normalized = normalizeQuotaPayload(res.data, 'server');
@@ -323,8 +298,7 @@ export async function authorizeAndConsumeQuota(symbol: string): Promise<FreeQuot
     return syncQuotaState(normalized);
   }
 
-  // Fallback local 24h mirror only if backend quota endpoint is temporarily waking up
-  const local = readStoredQuotaState();
+  const local = readStoredQuotaState(false);
   const liveReset = computeLiveResetSeconds(local);
   const nowSec = Math.floor(Date.now() / 1000);
 
@@ -374,9 +348,6 @@ export function isSymbolAlreadyUnlocked(state: FreeQuotaState, symbol: string): 
   return state.symbols.includes(clean);
 }
 
-/**
- * Formats seconds into Bangla "{HH} ঘণ্টা {MM} মিনিট" (e.g., "২৩ ঘণ্টা ৪৫ মিনিট").
- */
 export function formatBanglaCountdownHM(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
   const hours = Math.floor(clamped / 3600);
@@ -386,9 +357,6 @@ export function formatBanglaCountdownHM(totalSeconds: number): string {
   return `${hh} ঘণ্টা ${mm} মিনিট`;
 }
 
-/**
- * Formats seconds into Bangla "{HH} ঘণ্টা {MM} মিনিট {SS} সেকেন্ড" (e.g., "২৩ ঘণ্টা ৪৫ মিনিট ১২ সেকেন্ড").
- */
 export function formatBanglaCountdownHMS(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
   const hours = Math.floor(clamped / 3600);

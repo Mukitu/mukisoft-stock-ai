@@ -86,12 +86,8 @@ if __package__:
     from .quota_store import (
         FREE_QUOTA_LIMIT,
         check_and_consume_quota,
-        claim_subscriber_session_record,
         extract_client_ip,
         get_quota_status,
-        is_subscriber_revoked,
-        revoke_subscriber_session_record,
-        verify_subscriber_session_record,
     )
 else:
     from market_schedule import (
@@ -125,24 +121,26 @@ else:
     from quota_store import (
         FREE_QUOTA_LIMIT,
         check_and_consume_quota,
-        claim_subscriber_session_record,
         extract_client_ip,
         get_quota_status,
-        is_subscriber_revoked,
-        revoke_subscriber_session_record,
-        verify_subscriber_session_record,
     )
 
 BASE_DIR = Path(__file__).resolve().parent
 DAILY_CACHE_FILE = BASE_DIR / "daily_picks_cache.json"
-SUBSCRIBER_SESSIONS_FILE = BASE_DIR / "subscriber_sessions.json"
 SYMBOL_CACHE_DIR = BASE_DIR / "symbol_ohlcv_cache"
 WARM_BOARD_CACHE_FILE = BASE_DIR / "warm_board_cache.json"
 LEGACY_SYMBOL_LOOKUP_CACHE_FILE = BASE_DIR / "symbol_lookup_cache.json"
 MARKET_LIVE_CACHE_FILE = BASE_DIR / "market_live_cache.json"
 AI_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-BDAPPS_API_BASE = os.getenv("BDAPPS_API_BASE", "https://www.stock.skillproof.top").strip().rstrip("/")
-ALLOWED_BDAPPS_HOSTS = {"www.stock.skillproof.top", "stock.skillproof.top", "skillproof.top", "www.skillproof.top"}
+SUPABASE_URL = os.getenv("SUPABASE_URL", "https://daxrtwrcefiydkskofsx.supabase.co").strip().rstrip("/")
+SUPABASE_ANON_KEY = os.getenv(
+    "SUPABASE_ANON_KEY",
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRheHJ0d3JjZWZpeWRrc2tvZnN4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyNTczMDQsImV4cCI6MjExMjgzMzMwNH0.SZRzuLpEA_K8CNgH6ZnUD6Gf1sVx5ETLNq74-1qMBow",
+).strip()
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+PAYMENT_GATEWAY_VERIFY_URL = os.getenv("PAYMENT_GATEWAY_VERIFY_URL", "").strip()
+PAYMENT_GATEWAY_API_KEY = os.getenv("PAYMENT_GATEWAY_API_KEY", "").strip()
+PAYMENT_GATEWAY_TIMEOUT = 8.0
 ALLOWED_EXCHANGE_HOSTS = {
     "www.dsebd.org",
     "dsebd.org",
@@ -151,8 +149,6 @@ ALLOWED_EXCHANGE_HOSTS = {
     "www.cse.com.bd",
     "cse.com.bd",
 }
-BD_MOBILE_REGEX = re.compile(r"^\+?8801[3-9][0-9]{8}$")
-SESSION_TOKEN_REGEX = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 SYMBOL_REGEX = re.compile(r"^[A-Z0-9&().-]{1,20}$")
 MAX_UPLOAD_FILES = 5
@@ -171,16 +167,7 @@ HTTP_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9,bn;q=0.8",
     "Referer": "https://www.dsebd.org/",
 }
-BDAPPS_HTTP_HEADERS = {
-    "User-Agent": HTTP_HEADERS["User-Agent"],
-    "Accept": "application/json, text/plain, */*",
-    "Accept-Language": "en-US,en;q=0.9,bn;q=0.8",
-    "Origin": "https://stock.mukisoft.tech",
-    "Referer": "https://stock.mukisoft.tech/",
-    "Connection": "close",
-}
-BDAPPS_CHECK_TIMEOUT = 8.0
-BDAPPS_QUOTA_CHECK_TIMEOUT = 3.5
+SUPABASE_AUTH_TIMEOUT = 3.0
 
 SECTOR_CATALOG: dict[str, list[str]] = {
     "Pharmaceuticals & Chemicals": [
@@ -248,9 +235,6 @@ _DAILY_PICKS_MEMORY: dict[str, Any] = {"date_key": "", "data": None}
 _TOP_PICKS_LOCK: asyncio.Lock | None = None
 _CRON_SYNC_TASK: asyncio.Task[None] | None = None
 _http_client: httpx.AsyncClient | None = None
-_SESSION_STORE_LOCK = threading.Lock()
-_SUBSCRIBER_SESSIONS_MEM: dict[str, dict[str, Any]] = {}
-_SESSION_TTL_MS = 30 * 24 * 3600 * 1000  # 30 days
 _WARM_LOOKUP_LOCK = threading.Lock()
 _WARM_SYMBOL_LOOKUP: dict[str, dict[str, dict[str, Any]]] = {"DSE": {}, "CSE": {}}
 _WARM_LOOKUP_UPDATED_TS: float = 0.0
@@ -434,116 +418,12 @@ class FreeQuotaRequest(BaseModel):
     deviceHash: str = Field(default="", max_length=128)
     symbol: str | None = Field(default=None, max_length=20)
     action: Literal["status", "consume"] = "status"
-    subscriberId: str | None = Field(default=None, max_length=64)
-    mobile: str | None = Field(default=None, max_length=24)
-
-
-def _normalize_bd_mobile(raw_mobile: str | None, raw_subscriber_id: str | None) -> str | None:
-    candidates = [raw_mobile or "", raw_subscriber_id or ""]
-    for cand in candidates:
-        cleaned = cand.strip()
-        if cleaned.lower().startswith("tel:"):
-            cleaned = cleaned[4:]
-        digits = re.sub(r"\D", "", cleaned)
-        if digits.startswith("01") and len(digits) == 11:
-            digits = "88" + digits
-        elif digits.startswith("1") and len(digits) == 10:
-            digits = "880" + digits
-        candidate_e164 = f"+{digits}" if digits else ""
-        if BD_MOBILE_REGEX.match(candidate_e164):
-            return candidate_e164
-    return None
-
-
-class SubscriberSessionPayload(BaseModel):
-    msisdn: str | None = Field(default=None, max_length=24)
-    mobile: str | None = Field(default=None, max_length=24)
-    subscriberId: str | None = Field(default=None, max_length=64)
-    sessionToken: str = Field(..., min_length=8, max_length=128)
-    source: Literal["check_subscription", "send_otp", "verify_otp"] = "check_subscription"
-    verifiedAt: int | None = Field(default=None, ge=0)
-
-
-class SubscriberRevokePayload(BaseModel):
-    msisdn: str | None = Field(default=None, max_length=24)
-    mobile: str | None = Field(default=None, max_length=24)
-    subscriberId: str | None = Field(default=None, max_length=64)
-    sessionToken: str | None = Field(default=None, max_length=128)
-    reason: str | None = Field(default=None, max_length=64)
-
-
-def _subscriber_key(normalized_mobile: str) -> str:
-    return hashlib.sha256(normalized_mobile.encode("utf-8")).hexdigest()
 
 
 def _redact_sensitive_text(raw: str) -> str:
-    """Masks any BD mobile/subscriberId patterns before writing upstream error snippets to logs."""
-    return re.sub(r"(?:tel:)?(?:\+?88)?0?1[3-9]\d{8}", "[REDACTED_MSISDN]", raw or "")
-
-
-def _load_session_store_unlocked() -> dict[str, dict[str, Any]]:
-    store: dict[str, dict[str, Any]] = {}
-    if SUBSCRIBER_SESSIONS_FILE.exists():
-        try:
-            raw = json.loads(SUBSCRIBER_SESSIONS_FILE.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                store.update(raw)
-        except Exception as exc:
-            logger.warning("Failed reading subscriber sessions store: %s", exc)
-    store.update(_SUBSCRIBER_SESSIONS_MEM)
-    return store
-
-
-def _save_session_store_unlocked(store: dict[str, dict[str, Any]]) -> None:
-    now_ms = int(time.time() * 1000)
-    cleaned = {
-        k: v
-        for k, v in store.items()
-        if isinstance(v, dict) and (now_ms - int(v.get("updatedAt", now_ms))) < _SESSION_TTL_MS
-    }
-    _SUBSCRIBER_SESSIONS_MEM.clear()
-    _SUBSCRIBER_SESSIONS_MEM.update(cleaned)
-    try:
-        fd, tmp_path = tempfile.mkstemp(dir=str(BASE_DIR), suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
-            json.dump(cleaned, tmp_file)
-        os.replace(tmp_path, SUBSCRIBER_SESSIONS_FILE)
-    except Exception as exc:
-        logger.warning("Failed persisting subscriber sessions atomically: %s", exc)
-
-
-def _get_bdapps_base_candidates() -> list[str]:
-    parsed_base = urlparse(BDAPPS_API_BASE)
-    hostname = (parsed_base.hostname or "").lower()
-    if parsed_base.scheme != "https" or hostname not in ALLOWED_BDAPPS_HOSTS:
-        return []
-
-    candidates: list[str] = []
-    if hostname in {"stock.skillproof.top", "www.stock.skillproof.top"}:
-        candidates.append("https://www.stock.skillproof.top")
-        candidates.append("https://stock.skillproof.top")
-    else:
-        candidates.append(BDAPPS_API_BASE)
-    return list(dict.fromkeys(candidates))
-
-
-def _parse_bdapps_json(resp: httpx.Response) -> dict[str, Any] | None:
-    try:
-        parsed = resp.json()
-        if isinstance(parsed, dict):
-            return parsed
-    except Exception:
-        pass
-    text = (resp.text or "").lstrip("\ufeff \t\r\n")
-    if not text:
-        return None
-    try:
-        parsed = json.loads(text)
-        if isinstance(parsed, dict):
-            return parsed
-    except Exception:
-        return None
-    return None
+    """Masks any sensitive mobile or bearer token patterns before writing logs."""
+    cleaned = re.sub(r"(?:tel:)?(?:\+?88)?0?1[3-9]\d{8}", "[REDACTED_MSISDN]", raw or "")
+    return re.sub(r"Bearer\s+[A-Za-z0-9._-]+", "Bearer [REDACTED]", cleaned)
 
 
 def _resolve_ipv4_addresses_sync(hostname: str, port: int = 443) -> list[str]:
@@ -555,7 +435,7 @@ def _resolve_ipv4_addresses_sync(hostname: str, port: int = 443) -> list[str]:
             if addr and addr not in ips:
                 ips.append(addr)
     except Exception as exc:
-        logger.debug("BDApps IPv4 getaddrinfo failed for %s: %s: %s", hostname, type(exc).__name__, exc)
+        logger.debug("IPv4 getaddrinfo failed for %s: %s: %s", hostname, type(exc).__name__, exc)
     return ips
 
 
@@ -589,7 +469,7 @@ async def _resolve_ipv4_via_doh(hostname: str) -> list[str]:
             if ips:
                 return ips
         except Exception as exc:
-            logger.debug("BDApps DoH lookup failed on %s for %s: %s: %s", doh_url, hostname, type(exc).__name__, exc)
+            logger.debug("DoH lookup failed on %s for %s: %s: %s", doh_url, hostname, type(exc).__name__, exc)
     return ips
 
 
@@ -646,243 +526,91 @@ async def _http_get_resilient(
     return None
 
 
-async def _post_bdapps_php(
-    candidates: list[str],
-    path_with_query: str,
-    form_fields: dict[str, str],
-    *,
-    timeout_seconds: float,
-) -> tuple[int, dict[str, Any] | None, Exception | None]:
-    last_exc: Exception | None = None
-    last_status = 502
-    req_timeout = httpx.Timeout(timeout_seconds, connect=min(timeout_seconds, 6.0))
-    ssl_ctx = ssl.create_default_context()
-
-    for base_url in candidates:
-        parsed_base = urlparse(base_url)
-        hostname = parsed_base.hostname or ""
-        port = parsed_base.port or 443
-        base_path = parsed_base.path.rstrip("/")
-        full_rel_path = f"{base_path}/{path_with_query.lstrip('/')}"
-        target_url = f"{base_url.rstrip('/')}/{path_with_query.lstrip('/')}"
-
-        # 1. Primary shared httpx client (HTTP/1.1, follow_redirects=True, browser headers)
-        if _http_client is not None:
-            try:
-                resp = await _http_client.post(
-                    target_url,
-                    data=form_fields,
-                    headers=BDAPPS_HTTP_HEADERS,
-                    timeout=req_timeout,
-                )
-                last_status = resp.status_code
-                body = _parse_bdapps_json(resp)
-                if body is not None and resp.status_code < 500:
-                    return resp.status_code, body, None
-                logger.warning(
-                    "BDApps upstream %s returned HTTP %s (body=%r)",
-                    target_url,
-                    resp.status_code,
-                    _redact_sensitive_text((resp.text or "")[:240]),
-                )
-            except Exception as exc:
-                last_exc = exc
-                logger.warning(
-                    "BDApps primary client failed for %s: %s: %s (cause=%r)",
-                    target_url,
-                    type(exc).__name__,
-                    _redact_sensitive_text(str(exc)),
-                    _redact_sensitive_text(str(exc.__cause__)) if exc.__cause__ else None,
-                )
-
-        # 2. Dedicated IPv4-bound HTTP/1.1 client with fresh TLS context
-        try:
-            ipv4_transport = httpx.AsyncHTTPTransport(
-                local_address="0.0.0.0",
-                verify=ssl_ctx,
-                retries=1,
-            )
-            async with httpx.AsyncClient(
-                follow_redirects=True,
-                http2=False,
-                transport=ipv4_transport,
-            ) as ipv4_client:
-                resp = await ipv4_client.post(
-                    target_url,
-                    data=form_fields,
-                    headers=BDAPPS_HTTP_HEADERS,
-                    timeout=req_timeout,
-                )
-                last_status = resp.status_code
-                body = _parse_bdapps_json(resp)
-                if body is not None and resp.status_code < 500:
-                    return resp.status_code, body, None
-                logger.warning(
-                    "BDApps IPv4 transport %s returned HTTP %s (body=%r)",
-                    target_url,
-                    resp.status_code,
-                    _redact_sensitive_text((resp.text or "")[:240]),
-                )
-        except Exception as exc:
-            last_exc = exc
-            logger.warning(
-                "BDApps IPv4 transport failed for %s: %s: %s (cause=%r)",
-                target_url,
-                type(exc).__name__,
-                _redact_sensitive_text(str(exc)),
-                _redact_sensitive_text(str(exc.__cause__)) if exc.__cause__ else None,
-            )
-
-        # 3. Direct IPv4 + TLS SNI fallback (bypasses container DNS / IPv6 routing issues)
-        if hostname:
-            resolved_ips = await asyncio.to_thread(_resolve_ipv4_addresses_sync, hostname, port)
-            if not resolved_ips:
-                resolved_ips = await _resolve_ipv4_via_doh(hostname)
-            for ip in resolved_ips[:2]:
-                ip_url = f"https://{ip}:{port}{full_rel_path}"
-                try:
-                    async with httpx.AsyncClient(
-                        follow_redirects=True,
-                        http2=False,
-                        verify=ssl_ctx,
-                    ) as sni_client:
-                        resp = await sni_client.post(
-                            ip_url,
-                            data=form_fields,
-                            headers={**BDAPPS_HTTP_HEADERS, "Host": hostname},
-                            extensions={"sni_hostname": hostname},
-                            timeout=req_timeout,
-                        )
-                        last_status = resp.status_code
-                        body = _parse_bdapps_json(resp)
-                        if body is not None and resp.status_code < 500:
-                            return resp.status_code, body, None
-                        logger.warning(
-                            "BDApps SNI IP fallback %s (%s) returned HTTP %s (body=%r)",
-                            ip_url,
-                            hostname,
-                            resp.status_code,
-                            _redact_sensitive_text((resp.text or "")[:240]),
-                        )
-                except Exception as exc:
-                    last_exc = exc
-                    logger.warning(
-                        "BDApps SNI IP fallback failed for %s (%s): %s: %s (cause=%r)",
-                        ip_url,
-                        hostname,
-                        type(exc).__name__,
-                        _redact_sensitive_text(str(exc)),
-                        _redact_sensitive_text(str(exc.__cause__)) if exc.__cause__ else None,
-                    )
-
-    return last_status, None, last_exc
-
-
-async def _check_bdapps_status_detailed(
-    subscriber_id: str | None,
-    mobile: str | None,
-    *,
-    bypass_cache: bool = False,
-    timeout_seconds: float | None = None,
-) -> tuple[bool | None, str]:
-    normalized_mobile = _normalize_bd_mobile(mobile, subscriber_id)
-    if not normalized_mobile:
-        return False, "INVALID_MOBILE"
-
-    cache_key = f"bdapps_sub:{normalized_mobile}"
-    if not bypass_cache:
-        if is_subscriber_revoked(_subscriber_key(normalized_mobile), within_seconds=120):
-            return False, "UNSUBSCRIBED"
-        cached = cache_get(cache_key)
-        if cached is not None:
-            return bool(cached), "REGISTERED" if cached else "UNREGISTERED"
-
-    candidates = _get_bdapps_base_candidates()
-    if not candidates:
-        logger.warning("Blocked unallowlisted BDAPPS_API_BASE host: %s", BDAPPS_API_BASE)
-        return None, "UNALLOWLISTED"
-
-    eff_timeout = timeout_seconds if timeout_seconds is not None else min(BDAPPS_CHECK_TIMEOUT, 2.5)
-    status_code, payload, last_exc = await _post_bdapps_php(
-        candidates,
-        f"check_subscription.php?_t={int(time.time() * 1000)}",
-        {"user_mobile": normalized_mobile},
-        timeout_seconds=eff_timeout,
-    )
-    if status_code == 200 and isinstance(payload, dict):
-        raw_status = str(payload.get("subscriptionStatus", "")).strip().upper()
-        status = re.sub(r"\s+", " ", re.sub(r"[_-]+", " ", raw_status))
-        code = str(payload.get("statusCode", "")).strip().upper()
-        is_active = bool(
-            payload.get("isSubscribed") is True
-            or status in {"REGISTERED", "INITIAL CHARGING PENDING", "PENDING"}
-            or code == "E1351"
-            or (
-                payload.get("success") is True
-                and code == "S1000"
-                and status not in {"UNREGISTERED", "DEREGISTERED", "EXPIRED"}
-                and payload.get("isSubscribed") is not False
-            )
-        )
-        cache_set(cache_key, is_active, ttl_seconds=300 if is_active else 30)
-        return is_active, status or ("REGISTERED" if is_active else "UNREGISTERED")
-
-    if last_exc is not None:
-        logger.warning(
-            "BDApps subscriber verification failed across all candidates: %s: %s",
-            type(last_exc).__name__,
-            _redact_sensitive_text(str(last_exc)),
-        )
-    return None, "NETWORK_ERROR"
-
-
-def _has_local_active_subscriber_session(
-    subscriber_id: str | None,
-    mobile: str | None,
-) -> bool:
-    """Fast local SQLite/JSON subscriber fallback when cPanel PHP exceeds 3.5s."""
-    normalized_mobile = _normalize_bd_mobile(mobile, subscriber_id)
-    if not normalized_mobile:
-        return False
-    sub_key = _subscriber_key(normalized_mobile)
-    if is_subscriber_revoked(sub_key, within_seconds=120):
-        return False
-    with _SESSION_STORE_LOCK:
-        store = _load_session_store_unlocked()
-        entry = store.get(sub_key)
-        return isinstance(entry, dict) and bool(entry.get("sessionToken"))
-
-
-async def verify_bdapps_subscriber(
-    subscriber_id: str | None,
-    mobile: str | None,
-) -> bool:
-    """
-    Verifies a claimed BDApps Robi & Cirkle subscriber server-side against
-    check_subscription.php with a strict 3.5s cap so slow cPanel responses never
-    stall /api/analyze; falls back immediately to local session/SQLite store.
-    """
-    normalized_mobile = _normalize_bd_mobile(mobile, subscriber_id)
-    if not normalized_mobile:
-        return False
+def _parse_iso_timestamptz(raw_ts: str | None) -> dt.datetime | None:
+    if not raw_ts:
+        return None
+    cleaned = str(raw_ts).strip()
+    if not cleaned:
+        return None
+    if cleaned.endswith("Z"):
+        cleaned = cleaned[:-1] + "+00:00"
     try:
-        is_active, _ = await asyncio.wait_for(
-            _check_bdapps_status_detailed(
-                subscriber_id,
-                mobile,
-                timeout_seconds=BDAPPS_QUOTA_CHECK_TIMEOUT,
-            ),
-            timeout=BDAPPS_QUOTA_CHECK_TIMEOUT,
+        parsed = dt.datetime.fromisoformat(cleaned)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=dt.timezone.utc)
+        return parsed
+    except ValueError:
+        return None
+
+
+async def verify_supabase_full_access(request: Request) -> bool:
+    """
+    Verifies a Supabase user's Bearer access token and checks public.user_profiles
+    for active trial, active paid subscription, or super_admin role.
+    """
+    auth_header = (request.headers.get("authorization") or "").strip()
+    if not auth_header.lower().startswith("bearer "):
+        return False
+    token = auth_header[7:].strip()
+    if len(token) < 20 or not SUPABASE_URL or not SUPABASE_ANON_KEY or _http_client is None:
+        return False
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:24]
+    cache_key = f"sb_access:{token_hash}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return bool(cached)
+
+    sb_headers = {
+        "apikey": SUPABASE_ANON_KEY,
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+    }
+    try:
+        user_resp = await _http_client.get(
+            f"{SUPABASE_URL}/auth/v1/user",
+            headers=sb_headers,
+            timeout=SUPABASE_AUTH_TIMEOUT,
         )
-        if is_active is not None:
-            return bool(is_active)
-    except (asyncio.TimeoutError, Exception) as exc:
-        logger.warning(
-            "BDApps quota pre-check timed out/failed (>%.1fs): %s",
-            BDAPPS_QUOTA_CHECK_TIMEOUT,
-            _redact_sensitive_text(str(exc)),
+        if user_resp.status_code != 200:
+            cache_set(cache_key, False, ttl_seconds=30)
+            return False
+        user_data = user_resp.json()
+        user_id = str(user_data.get("id") or "").strip()
+        if not user_id:
+            return False
+
+        profile_resp = await _http_client.get(
+            f"{SUPABASE_URL}/rest/v1/user_profiles",
+            params={
+                "id": f"eq.{user_id}",
+                "select": "role,trial_ends_at,subscription_ends_at",
+            },
+            headers=sb_headers,
+            timeout=SUPABASE_AUTH_TIMEOUT,
         )
-    return _has_local_active_subscriber_session(subscriber_id, mobile)
+        if profile_resp.status_code != 200:
+            return False
+        rows = profile_resp.json()
+        if not isinstance(rows, list) or not rows:
+            return False
+        profile = rows[0] if isinstance(rows[0], dict) else {}
+
+        now_utc = dt.datetime.now(dt.timezone.utc)
+        role = str(profile.get("role") or "user")
+        trial_ends = _parse_iso_timestamptz(profile.get("trial_ends_at"))
+        sub_ends = _parse_iso_timestamptz(profile.get("subscription_ends_at"))
+
+        has_access = (
+            role in {"admin", "super_admin"}
+            or (trial_ends is not None and now_utc < trial_ends)
+            or (sub_ends is not None and now_utc < sub_ends)
+        )
+        cache_set(cache_key, has_access, ttl_seconds=60)
+        return has_access
+    except Exception as exc:
+        logger.debug("Supabase access check skipped/failed: %s", exc)
+        return False
 
 
 def _subscribed_quota_payload() -> dict[str, Any]:
@@ -902,18 +630,8 @@ async def _check_analysis_quota_only(
     request: Request,
     symbol: str,
 ) -> tuple[dict[str, Any], JSONResponse | None]:
-    """Checks 24h quota without consuming credit until analysis actually succeeds.
-
-    Enforces strict 2.5s timeout on cPanel PHP quota/subscription checks with
-    instant local SQLite fallback so backend latency never stalls /api/analyze.
-    """
-    subscriber_id = request.headers.get("x-subscriber-id") or request.query_params.get("subscriberId")
-    mobile = request.headers.get("x-subscriber-mobile") or request.query_params.get("mobile")
-
-    if await asyncio.wait_for(
-        verify_bdapps_subscriber(subscriber_id, mobile),
-        timeout=2.5,
-    ):
+    """Checks 24h quota without consuming credit until analysis actually succeeds."""
+    if await verify_supabase_full_access(request):
         return _subscribed_quota_payload(), None
 
     client_ip = extract_client_ip(request.headers, request.client.host if request.client else None)
@@ -927,7 +645,7 @@ async def _check_analysis_quota_only(
             status_code=429,
             content={
                 **quota_state,
-                "detail": "আজকের ২টি ফ্রি বিশ্লেষণ শেষ হয়েছে! আনলিমিটেড অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রাইব করুন।",
+                "detail": "আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে! সম্পূর্ণ অ্যাক্সেস আনলক করতে অ্যাকাউন্টে লগইন বা সাবস্ক্রিপশন করুন।",
             },
         )
     return quota_state, None
@@ -950,13 +668,7 @@ async def _enforce_analysis_quota(
     request: Request,
     symbol: str,
 ) -> tuple[dict[str, Any], JSONResponse | None]:
-    subscriber_id = request.headers.get("x-subscriber-id") or request.query_params.get("subscriberId")
-    mobile = request.headers.get("x-subscriber-mobile") or request.query_params.get("mobile")
-
-    if await asyncio.wait_for(
-        verify_bdapps_subscriber(subscriber_id, mobile),
-        timeout=2.5,
-    ):
+    if await verify_supabase_full_access(request):
         return _subscribed_quota_payload(), None
 
     client_ip = extract_client_ip(request.headers, request.client.host if request.client else None)
@@ -968,7 +680,7 @@ async def _enforce_analysis_quota(
             status_code=429,
             content={
                 **quota_state,
-                "detail": "আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে! আনলিমিটেড সফটওয়্যার অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রিপশন নিন।",
+                "detail": "আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে! সম্পূর্ণ অ্যাক্সেস আনলক করতে অ্যাকাউন্টে লগইন বা সাবস্ক্রিপশন করুন।",
             },
         )
     return quota_state, None
@@ -3353,10 +3065,7 @@ async def free_quota_check(
     request: Request,
     payload: FreeQuotaRequest,
 ):
-    subscriber_id = payload.subscriberId or request.headers.get("x-subscriber-id")
-    mobile = payload.mobile or request.headers.get("x-subscriber-mobile")
-
-    if await verify_bdapps_subscriber(subscriber_id, mobile):
+    if await verify_supabase_full_access(request):
         return _subscribed_quota_payload()
 
     client_ip = extract_client_ip(request.headers, request.client.host if request.client else None)
@@ -3370,7 +3079,7 @@ async def free_quota_check(
                 status_code=429,
                 content={
                     **state,
-                    "detail": "আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে! আনলিমিটেড সফটওয়্যার অ্যাক্সেসের জন্য Robi & Cirkle নম্বর দিয়ে সাবস্ক্রিপশন নিন।",
+                    "detail": "আজকের ২টি ফ্রি অ্যানালিটিক্স স্ক্যান শেষ হয়েছে! সম্পূর্ণ অ্যাক্সেস আনলক করতে অ্যাকাউন্টে লগইন বা সাবস্ক্রিপশন করুন।",
                 },
             )
         return state
@@ -3767,237 +3476,6 @@ async def analyze_document(
         )
 
 
-@app.post("/api/subscriber-session/claim")
-async def claim_subscriber_session(payload: SubscriberSessionPayload) -> dict[str, Any]:
-    normalized_mobile = _normalize_bd_mobile(payload.mobile or payload.msisdn, payload.subscriberId)
-    if not normalized_mobile:
-        raise HTTPException(status_code=422, detail="সঠিক Robi & Cirkle নম্বর পাওয়া যায়নি।")
-
-    token = payload.sessionToken.strip()
-    if not SESSION_TOKEN_REGEX.match(token):
-        raise HTTPException(status_code=422, detail="Invalid session token format.")
-
-    if payload.source != "verify_otp":
-        is_active, _status = await _check_bdapps_status_detailed(
-            payload.subscriberId,
-            normalized_mobile,
-            bypass_cache=True,
-        )
-        if is_active is False:
-            raise HTTPException(status_code=403, detail="সাবস্ক্রিপশন বর্তমানে সক্রিয় নয়।")
-
-    key = _subscriber_key(normalized_mobile)
-    record = claim_subscriber_session_record(key, token)
-    cache_set(f"bdapps_sub:{normalized_mobile}", True, ttl_seconds=300)
-    return {
-        "claimed": True,
-        "active": True,
-        "subscribed": True,
-        "revoked": False,
-        "sessionToken": token,
-        "updatedAt": record["updatedAt"],
-    }
-
-
-@app.post("/api/subscriber-session/verify")
-async def verify_subscriber_session(payload: SubscriberSessionPayload) -> dict[str, Any]:
-    normalized_mobile = _normalize_bd_mobile(payload.mobile or payload.msisdn, payload.subscriberId)
-    if not normalized_mobile:
-        return {
-            "valid": False,
-            "active": False,
-            "subscribed": False,
-            "revoked": True,
-            "reason": "UNSUBSCRIBED",
-        }
-
-    token = payload.sessionToken.strip()
-    if not SESSION_TOKEN_REGEX.match(token):
-        return {
-            "valid": False,
-            "active": False,
-            "subscribed": False,
-            "revoked": False,
-            "reason": "UNVERIFIED",
-        }
-
-    key = _subscriber_key(normalized_mobile)
-    result = verify_subscriber_session_record(key, token)
-    if result.get("reason") != "UNVERIFIED":
-        return result
-
-    # Unknown/unclaimed MSISDN locally (e.g. cold Render restart or unauthenticated probe):
-    # only adopt into the session store if BDApps confirms an active subscription.
-    is_active, _status = await _check_bdapps_status_detailed(
-        payload.subscriberId,
-        normalized_mobile,
-    )
-    if is_active is True:
-        adopted = claim_subscriber_session_record(key, token)
-        return {
-            "valid": True,
-            "active": True,
-            "subscribed": True,
-            "revoked": False,
-            "reason": "OK",
-            "updatedAt": adopted["updatedAt"],
-        }
-
-    return result
-
-
-async def _revoke_subscriber_session_impl(payload: SubscriberRevokePayload) -> dict[str, Any]:
-    normalized_mobile = _normalize_bd_mobile(payload.mobile or payload.msisdn, payload.subscriberId)
-    if not normalized_mobile:
-        return {
-            "revoked": True,
-            "released": True,
-            "active": False,
-            "subscribed": False,
-            "reason": "UNSUBSCRIBED",
-        }
-
-    key = _subscriber_key(normalized_mobile)
-    cache_set(f"bdapps_sub:{normalized_mobile}", False, ttl_seconds=60)
-    record = revoke_subscriber_session_record(key)
-    return {
-        "revoked": True,
-        "released": True,
-        "active": False,
-        "subscribed": False,
-        "reason": "UNSUBSCRIBED",
-        "updatedAt": record["updatedAt"],
-    }
-
-
-@app.post("/api/subscriber-session/revoke")
-async def revoke_subscriber_session(payload: SubscriberRevokePayload) -> dict[str, Any]:
-    return await _revoke_subscriber_session_impl(payload)
-
-
-@app.post("/api/subscriber-session/release")
-async def release_subscriber_session(payload: SubscriberRevokePayload) -> dict[str, Any]:
-    return await _revoke_subscriber_session_impl(payload)
-
-
-BDAPPS_RELAY_ENDPOINTS: dict[str, str] = {
-    "check": "check_subscription.php",
-    "send_otp": "send_otp.php",
-    "send-otp": "send_otp.php",
-    "verify_otp": "verify_otp.php",
-    "verify-otp": "verify_otp.php",
-    "unsubscribe": "unsubscribe.php",
-}
-BDAPPS_RELAY_TIMEOUT = 18.0
-
-
-class BdappsRelayRequest(BaseModel):
-    action: Literal["check", "send_otp", "send-otp", "verify_otp", "verify-otp", "unsubscribe"] | None = None
-    user_mobile: str | None = Field(default=None, max_length=32)
-    mobile: str | None = Field(default=None, max_length=32)
-    subscriberId: str | None = Field(default=None, max_length=64)
-    Otp: str | None = Field(default=None, max_length=16)
-    otp: str | None = Field(default=None, max_length=16)
-    referenceNo: str | None = Field(default=None, max_length=128)
-
-
-async def _relay_to_bdapps_php(endpoint_key: str, payload: BdappsRelayRequest) -> JSONResponse:
-    php_file = BDAPPS_RELAY_ENDPOINTS.get(endpoint_key)
-    if not php_file:
-        raise HTTPException(status_code=400, detail="Unsupported BDApps relay action.")
-
-    candidates = _get_bdapps_base_candidates()
-    if not candidates:
-        raise HTTPException(status_code=502, detail="BDApps relay host is not allowlisted.")
-
-    form_fields: dict[str, str] = {}
-    if php_file in {"check_subscription.php", "send_otp.php"}:
-        user_mobile = (payload.user_mobile or payload.mobile or "").strip()
-        if user_mobile:
-            form_fields["user_mobile"] = user_mobile
-        if payload.subscriberId:
-            form_fields["subscriberId"] = payload.subscriberId.strip()
-    elif php_file == "verify_otp.php":
-        otp_val = (payload.Otp or payload.otp or "").strip()
-        ref_val = (payload.referenceNo or "").strip()
-        if otp_val:
-            form_fields["Otp"] = otp_val
-        if ref_val:
-            form_fields["referenceNo"] = ref_val
-    elif php_file == "unsubscribe.php":
-        if payload.subscriberId:
-            form_fields["subscriberId"] = payload.subscriberId.strip()
-        user_mobile = (payload.user_mobile or payload.mobile or "").strip()
-        if user_mobile:
-            form_fields["user_mobile"] = user_mobile
-
-    path_with_query = (
-        f"{php_file}?_t={int(time.time() * 1000)}"
-        if php_file == "check_subscription.php"
-        else php_file
-    )
-
-    last_status, body, last_exc = await _post_bdapps_php(
-        candidates,
-        path_with_query,
-        form_fields,
-        timeout_seconds=BDAPPS_RELAY_TIMEOUT,
-    )
-    if body is not None:
-        return JSONResponse(status_code=last_status, content=body)
-
-    if last_exc is None:
-        logger.warning("BDApps relay %s failed with HTTP %s and non-JSON payload.", php_file, last_status)
-        return JSONResponse(
-            status_code=last_status if last_status >= 400 else 502,
-            content={
-                "success": False,
-                "error": "BDApps PHP relay returned an invalid response.",
-            },
-        )
-    logger.warning(
-        "BDApps relay %s exhausted all candidates (%s: %s, cause=%r)",
-        php_file,
-        type(last_exc).__name__,
-        _redact_sensitive_text(str(last_exc)),
-        _redact_sensitive_text(str(last_exc.__cause__)) if last_exc.__cause__ else None,
-    )
-    return JSONResponse(
-        status_code=502,
-        content={
-            "success": False,
-            "error": "বিডিঅ্যাপস গেটওয়ে সাময়িকভাবে সাড়া দিচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।",
-        },
-    )
-
-
-@app.post("/api/bdapps/check")
-async def relay_bdapps_check(payload: BdappsRelayRequest) -> JSONResponse:
-    return await _relay_to_bdapps_php("check", payload)
-
-
-@app.post("/api/bdapps/send-otp")
-async def relay_bdapps_send_otp(payload: BdappsRelayRequest) -> JSONResponse:
-    return await _relay_to_bdapps_php("send_otp", payload)
-
-
-@app.post("/api/bdapps/verify-otp")
-async def relay_bdapps_verify_otp(payload: BdappsRelayRequest) -> JSONResponse:
-    return await _relay_to_bdapps_php("verify_otp", payload)
-
-
-@app.post("/api/bdapps/unsubscribe")
-async def relay_bdapps_unsubscribe(payload: BdappsRelayRequest) -> JSONResponse:
-    return await _relay_to_bdapps_php("unsubscribe", payload)
-
-
-@app.post("/api/bdapps/proxy")
-async def relay_bdapps_proxy(payload: BdappsRelayRequest) -> JSONResponse:
-    if not payload.action:
-        raise HTTPException(status_code=422, detail="Missing BDApps proxy action.")
-    return await _relay_to_bdapps_php(payload.action, payload)
-
-
 @app.post("/api/contact")
 async def submit_contact(payload: ContactMessageInput) -> dict[str, str]:
     email_hash = hashlib.sha256(payload.email.strip().lower().encode("utf-8")).hexdigest()[:12]
@@ -4005,4 +3483,365 @@ async def submit_contact(payload: ContactMessageInput) -> dict[str, str]:
     return {
         "status": "received",
         "message": "ধন্যবাদ! আপনার বার্তাটি সফলভাবে গৃহীত হয়েছে।",
+    }
+
+
+BD_SENDER_MOBILE_REGEX = re.compile(r"^01[3-9][0-9]{8}$")
+TRX_ID_REGEX = re.compile(r"^[A-Z0-9_-]{4,64}$")
+
+
+class PaymentClaimInput(BaseModel):
+    sender_number: str = Field(..., min_length=11, max_length=20)
+    trx_id: str = Field(..., min_length=4, max_length=64)
+    plan_months: int = Field(..., ge=1, le=24)
+    coupon_code: str | None = Field(default=None, max_length=40)
+    consent_accepted: bool = Field(default=False)
+
+
+def _normalize_sender_bd_mobile(raw: str) -> str | None:
+    digits = re.sub(r"\D", "", raw or "")
+    if digits.startswith("8801") and len(digits) == 13:
+        digits = digits[2:]
+    elif digits.startswith("01") and len(digits) == 11:
+        pass
+    elif digits.startswith("1") and len(digits) == 10:
+        digits = "0" + digits
+    else:
+        return None
+    return digits if BD_SENDER_MOBILE_REGEX.match(digits) else None
+
+
+def _compute_subscription_base_amount(
+    plan_months: int,
+    monthly_price_bdt: float,
+    yearly_price_bdt: float,
+) -> float:
+    if plan_months >= 12:
+        years = plan_months // 12
+        rem_months = plan_months % 12
+        return round(years * yearly_price_bdt + rem_months * monthly_price_bdt, 2)
+    return round(plan_months * monthly_price_bdt, 2)
+
+
+async def _verify_external_payment_gateway(
+    trx_id: str,
+    sender_number: str,
+    expected_amount: float,
+) -> tuple[bool, float]:
+    """
+    Queries PAYMENT_GATEWAY_VERIFY_URL (if configured) to automatically confirm
+    a Send Money transaction. Returns (is_verified, received_amount).
+    """
+    if not PAYMENT_GATEWAY_VERIFY_URL or _http_client is None:
+        return False, 0.0
+
+    parsed = urlparse(PAYMENT_GATEWAY_VERIFY_URL)
+    if parsed.scheme not in {"https", "http"} or not parsed.netloc:
+        return False, 0.0
+
+    headers: dict[str, str] = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    if PAYMENT_GATEWAY_API_KEY:
+        headers["X-API-Key"] = PAYMENT_GATEWAY_API_KEY
+        headers["Authorization"] = f"Bearer {PAYMENT_GATEWAY_API_KEY}"
+
+    payload = {
+        "trx_id": trx_id,
+        "sender_number": sender_number,
+        "amount": expected_amount,
+    }
+    try:
+        resp = await _http_client.post(
+            PAYMENT_GATEWAY_VERIFY_URL,
+            json=payload,
+            headers=headers,
+            timeout=PAYMENT_GATEWAY_TIMEOUT,
+        )
+        if resp.status_code == 405:
+            resp = await _http_client.get(
+                PAYMENT_GATEWAY_VERIFY_URL,
+                params={
+                    "trx_id": trx_id,
+                    "sender_number": sender_number,
+                    "amount": str(expected_amount),
+                },
+                headers=headers,
+                timeout=PAYMENT_GATEWAY_TIMEOUT,
+            )
+        if resp.status_code != 200:
+            return False, 0.0
+
+        data = resp.json()
+        if not isinstance(data, dict):
+            return False, 0.0
+
+        verified = data.get("verified") is True or (
+            str(data.get("status", "")).strip().lower() in {"verified", "approved", "completed"}
+            and data.get("verified") is not False
+        )
+        raw_amount = (
+            data.get("received_amount")
+            if data.get("received_amount") is not None
+            else data.get("amount", data.get("paid_amount", 0))
+        )
+        try:
+            received_amount = float(raw_amount or 0)
+        except (TypeError, ValueError):
+            received_amount = 0.0
+
+        return bool(verified and received_amount >= expected_amount), received_amount
+    except Exception as exc:
+        logger.warning("Payment gateway verification failed/timed out for %s: %s", trx_id, exc)
+        return False, 0.0
+
+
+@app.post("/api/payments/submit-claim")
+async def submit_payment_claim(request: Request, payload: PaymentClaimInput) -> dict[str, Any]:
+    if not payload.consent_accepted:
+        raise HTTPException(
+            status_code=422,
+            detail="সাবমিট করার আগে অনুগ্রহ করে বাধ্যতামূলক I Agree সম্মতি বক্সে টিক দিন।",
+        )
+
+    auth_header = (request.headers.get("authorization") or "").strip()
+    if not auth_header.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="পেমেন্ট সাবমিট করতে অনুগ্রহ করে লগইন করুন।")
+    user_token = auth_header[7:].strip()
+
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY or _http_client is None:
+        raise HTTPException(status_code=503, detail="সার্ভার অথেনটিকেশন কনফিগারেশন পাওয়া যায়নি।")
+
+    sender_number = _normalize_sender_bd_mobile(payload.sender_number)
+    if not sender_number:
+        raise HTTPException(
+            status_code=422,
+            detail="সঠিক বাংলাদেশি মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX বা 013XXXXXXXX)।",
+        )
+
+    clean_trx = payload.trx_id.strip().upper()
+    if not TRX_ID_REGEX.match(clean_trx):
+        raise HTTPException(
+            status_code=422,
+            detail="সঠিক Transaction ID (TrxID) দিন (শুধুমাত্র ইংরেজি অক্ষর ও সংখ্যা)।",
+        )
+
+    user_headers = {
+        "apikey": SUPABASE_ANON_KEY,
+        "Authorization": f"Bearer {user_token}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+
+    # 1. Authenticate Supabase user
+    try:
+        user_resp = await _http_client.get(
+            f"{SUPABASE_URL}/auth/v1/user",
+            headers=user_headers,
+            timeout=SUPABASE_AUTH_TIMEOUT,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Supabase auth unreachable: {exc}")
+
+    if user_resp.status_code != 200:
+        raise HTTPException(status_code=401, detail="আপনার সেশনটি মেয়াদোত্তীর্ণ হয়েছে। অনুগ্রহ করে পুনরায় লগইন করুন।")
+
+    user_obj = user_resp.json()
+    user_id = str(user_obj.get("id") or "").strip()
+    user_email = str(user_obj.get("email") or "").strip()
+    if not user_id or not user_email:
+        raise HTTPException(status_code=401, detail="ব্যবহারকারীর অ্যাকাউন্ট তথ্য পাওয়া যায়নি।")
+
+    admin_headers = (
+        {
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        if SUPABASE_SERVICE_ROLE_KEY
+        else user_headers
+    )
+
+    # 2. Fetch live platform_settings (id = 1)
+    settings_row: dict[str, Any] = {
+        "monthly_price_bdt": 199,
+        "yearly_price_bdt": 1999,
+        "support_whatsapp_number": "8801303595062",
+        "support_email": "contact@mukisoft.tech",
+    }
+    try:
+        settings_resp = await _http_client.get(
+            f"{SUPABASE_URL}/rest/v1/platform_settings",
+            params={"id": "eq.1", "select": "*"},
+            headers=user_headers,
+            timeout=SUPABASE_AUTH_TIMEOUT,
+        )
+        if settings_resp.status_code == 200:
+            rows = settings_resp.json()
+            if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                settings_row.update(rows[0])
+    except Exception as exc:
+        logger.debug("Using fallback platform_settings for payment claim: %s", exc)
+
+    monthly_price = float(settings_row.get("monthly_price_bdt") or 199)
+    yearly_price = float(settings_row.get("yearly_price_bdt") or 1999)
+    support_whatsapp = str(settings_row.get("support_whatsapp_number") or "8801303595062")
+    support_email = str(settings_row.get("support_email") or "contact@mukisoft.tech")
+
+    base_amount_bdt = _compute_subscription_base_amount(
+        payload.plan_months,
+        monthly_price,
+        yearly_price,
+    )
+
+    # 3. Validate promo coupon (if supplied)
+    applied_coupon: str | None = None
+    discount_amount_bdt = 0.0
+    raw_coupon = (payload.coupon_code or "").strip().upper()
+    if raw_coupon:
+        coupon_resp = await _http_client.get(
+            f"{SUPABASE_URL}/rest/v1/promo_coupons",
+            params={
+                "code": f"ilike.{raw_coupon}",
+                "is_active": "eq.true",
+                "select": "code,discount_percent,max_uses,used_count,expires_at,is_active",
+            },
+            headers=user_headers,
+            timeout=SUPABASE_AUTH_TIMEOUT,
+        )
+        if coupon_resp.status_code != 200:
+            raise HTTPException(status_code=400, detail="কুপন কোড যাচাই করা সম্ভব হয়নি।")
+        c_rows = coupon_resp.json()
+        if not isinstance(c_rows, list) or not c_rows:
+            raise HTTPException(status_code=400, detail="প্রদত্ত কুপন কোডটি সঠিক নয় বা নিষ্ক্রিয়।")
+
+        coupon = c_rows[0]
+        expires_at = _parse_iso_timestamptz(coupon.get("expires_at"))
+        if expires_at is not None and dt.datetime.now(dt.timezone.utc) >= expires_at:
+            raise HTTPException(status_code=400, detail="এই কুপন কোডটির মেয়াদ শেষ হয়ে গেছে।")
+
+        max_uses = coupon.get("max_uses")
+        used_count = int(coupon.get("used_count") or 0)
+        if max_uses is not None and used_count >= int(max_uses):
+            raise HTTPException(status_code=400, detail="এই কুপন কোডটির ব্যবহার সীমা শেষ হয়ে গেছে।")
+
+        discount_percent = float(coupon.get("discount_percent") or 0)
+        if discount_percent <= 0 or discount_percent > 100:
+            raise HTTPException(status_code=400, detail="কুপন ডিসকাউন্ট কনফিগারেশন সঠিক নয়।")
+
+        applied_coupon = str(coupon.get("code") or raw_coupon).upper()
+        discount_amount_bdt = float(round(base_amount_bdt * (discount_percent / 100.0)))
+
+    final_amount_bdt = max(0.0, round(base_amount_bdt - discount_amount_bdt, 2))
+
+    # 4. Reject duplicate trx_id across public.payment_requests
+    dup_resp = await _http_client.get(
+        f"{SUPABASE_URL}/rest/v1/payment_requests",
+        params={"trx_id": f"eq.{clean_trx}", "select": "id"},
+        headers=admin_headers,
+        timeout=SUPABASE_AUTH_TIMEOUT,
+    )
+    if dup_resp.status_code == 200:
+        dup_rows = dup_resp.json()
+        if isinstance(dup_rows, list) and len(dup_rows) > 0:
+            raise HTTPException(
+                status_code=409,
+                detail="এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে।",
+            )
+
+    # 5. Insert claim into public.payment_requests as status = 'pending'
+    insert_payload = {
+        "user_id": user_id,
+        "user_email": user_email,
+        "sender_number": sender_number,
+        "trx_id": clean_trx,
+        "plan_months": payload.plan_months,
+        "base_amount_bdt": base_amount_bdt,
+        "coupon_code": applied_coupon,
+        "discount_amount_bdt": discount_amount_bdt,
+        "final_amount_bdt": final_amount_bdt,
+        "status": "pending",
+        "verification_mode": "auto",
+    }
+    insert_resp = await _http_client.post(
+        f"{SUPABASE_URL}/rest/v1/payment_requests",
+        json=insert_payload,
+        headers={**user_headers, "Prefer": "return=representation"},
+        timeout=SUPABASE_AUTH_TIMEOUT,
+    )
+    if insert_resp.status_code == 409 or (
+        insert_resp.status_code >= 400 and "23505" in (insert_resp.text or "")
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="এই Transaction ID-টি ইতিমধ্যে ব্যবহৃত হয়েছে।",
+        )
+    if insert_resp.status_code not in {200, 201}:
+        logger.warning(
+            "Failed inserting payment_requests (%s): %s",
+            insert_resp.status_code,
+            _redact_sensitive_text((insert_resp.text or "")[:240]),
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="পেমেন্ট রিকোয়েস্ট সংরক্ষণ করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
+        )
+
+    inserted_rows = insert_resp.json()
+    inserted_row = inserted_rows[0] if isinstance(inserted_rows, list) and inserted_rows else {}
+    request_id = str(inserted_row.get("id") or "")
+
+    # 6. Check external automated payment gateway if configured
+    is_verified, _received_amount = await _verify_external_payment_gateway(
+        clean_trx,
+        sender_number,
+        final_amount_bdt,
+    )
+
+    if is_verified and request_id and SUPABASE_SERVICE_ROLE_KEY:
+        rpc_resp = await _http_client.post(
+            f"{SUPABASE_URL}/rest/v1/rpc/approve_verified_payment_request",
+            json={"p_request_id": request_id, "p_mode": "auto"},
+            headers=admin_headers,
+            timeout=SUPABASE_AUTH_TIMEOUT,
+        )
+        if rpc_resp.status_code == 200:
+            rpc_data = rpc_resp.json() if rpc_resp.text else {}
+            return {
+                "status": "approved",
+                "request_id": request_id,
+                "trx_id": clean_trx,
+                "sender_number": sender_number,
+                "plan_months": payload.plan_months,
+                "base_amount_bdt": base_amount_bdt,
+                "discount_amount_bdt": discount_amount_bdt,
+                "final_amount_bdt": final_amount_bdt,
+                "coupon_code": applied_coupon,
+                "subscription_ends_at": rpc_data.get("subscription_ends_at")
+                if isinstance(rpc_data, dict)
+                else None,
+                "support_whatsapp_number": support_whatsapp,
+                "support_email": support_email,
+            }
+        logger.warning(
+            "Payment gateway verified %s but approve_verified_payment_request RPC returned HTTP %s: %s",
+            clean_trx,
+            rpc_resp.status_code,
+            (rpc_resp.text or "")[:240],
+        )
+
+    return {
+        "status": "pending",
+        "request_id": request_id,
+        "trx_id": clean_trx,
+        "sender_number": sender_number,
+        "plan_months": payload.plan_months,
+        "base_amount_bdt": base_amount_bdt,
+        "discount_amount_bdt": discount_amount_bdt,
+        "final_amount_bdt": final_amount_bdt,
+        "coupon_code": applied_coupon,
+        "support_whatsapp_number": support_whatsapp,
+        "support_email": support_email,
     }

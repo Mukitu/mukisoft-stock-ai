@@ -1,28 +1,27 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   BarChart3,
-  CheckCircle2,
+  Clock,
   Loader2,
   Lock,
   MessageSquareText,
   RefreshCw,
   ShieldCheck,
-  X,
 } from 'lucide-react';
 import type { Exchange, TopPick } from '../types/market';
 import { findSectorBySymbol } from '../data/symbolCatalog';
 import { MARKET_SCHEDULE_LABELS } from '../config/marketSchedule';
 import { useTopPicks } from '../hooks/useMarketQueries';
 import { getBDMarketSession } from '../utils/bdMarketSession';
-import { BdappsSubscriptionCard } from '../components/bdapps/BdappsSubscriptionCard';
-import { FreeQuotaPaywallModal } from '../components/bdapps/FreeQuotaPaywallModal';
+import { AuthCard } from '../components/auth/AuthCard';
 import { FreeQuotaBanner } from '../components/common/FreeQuotaBanner';
 import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
 import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
+import { WatchlistButton } from '../components/watchlist/WatchlistButton';
+import { useAuth } from '../context/AuthContext';
 import { useFreeQuota } from '../hooks/useFreeQuota';
-import { BDAPPS_TOAST_EVENT, consumeBdappsToast } from '../services/bdappsService';
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
 import {
   formatStrongBuyConsensusLine,
@@ -33,15 +32,9 @@ export function HomePage() {
   const navigate = useNavigate();
   const [exchange, setExchange] = useState<Exchange>('DSE');
   const [symbolInput, setSymbolInput] = useState('');
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isCheckingQuota, setIsCheckingQuota] = useState(false);
-  const [paywallOpen, setPaywallOpen] = useState(false);
-  const [pendingSearch, setPendingSearch] = useState<{
-    symbol: string;
-    exchange: Exchange;
-    fromPick?: boolean;
-  } | null>(null);
 
+  const { hasFullAccess, openUpgradeModal } = useAuth();
   const session = getBDMarketSession();
   const {
     isSubscribed,
@@ -49,38 +42,18 @@ export function HomePage() {
     liveResetSeconds,
     authorizeSymbolAnalysis,
     canAnalyzeWithoutModal,
-    markSubscribed,
   } = useFreeQuota();
   const { data: picksData, isLoading, isFetching, refetch } = useTopPicks();
   const picks: TopPick[] = picksData?.picks || [];
-  const lockedCount = Math.max(0, picks.length - 2);
+  const effectiveFullAccess = hasFullAccess || isSubscribed;
+  const lockedCount = effectiveFullAccess ? 0 : Math.max(0, picks.length - 2);
   const isLiveUnavailable = Boolean(picksData?.live_unavailable);
-
-  useEffect(() => {
-    const pendingToast = consumeBdappsToast();
-    if (pendingToast) {
-      setToastMsg(pendingToast);
-    }
-
-    const onToastEvent = (evt: Event) => {
-      const nextMsg = (evt as CustomEvent<string>).detail || consumeBdappsToast();
-      if (nextMsg) {
-        consumeBdappsToast();
-        setToastMsg(nextMsg);
-      }
-    };
-    window.addEventListener(BDAPPS_TOAST_EVENT, onToastEvent);
-
-    return () => {
-      window.removeEventListener(BDAPPS_TOAST_EVENT, onToastEvent);
-    };
-  }, []);
 
   const launchAnalyzedSymbol = async (sym: string, targetExchange: Exchange, extraQuery = '') => {
     const cleanSym = sym.trim().toUpperCase();
     if (!cleanSym) return;
 
-    if (isSubscribed) {
+    if (effectiveFullAccess) {
       navigate(
         `/analyzer?symbol=${encodeURIComponent(cleanSym)}&exchange=${targetExchange}${extraQuery}`
       );
@@ -88,8 +61,7 @@ export function HomePage() {
     }
 
     if (!canAnalyzeWithoutModal(cleanSym)) {
-      setPendingSearch({ symbol: cleanSym, exchange: targetExchange });
-      setPaywallOpen(true);
+      openUpgradeModal(cleanSym);
       return;
     }
 
@@ -97,8 +69,7 @@ export function HomePage() {
     try {
       const check = await authorizeSymbolAnalysis(cleanSym);
       if (!check.allowed) {
-        setPendingSearch({ symbol: cleanSym, exchange: targetExchange });
-        setPaywallOpen(true);
+        openUpgradeModal(cleanSym);
         return;
       }
       navigate(
@@ -116,52 +87,16 @@ export function HomePage() {
     void launchAnalyzedSymbol(sym, exchange);
   };
 
-  const handleModalSubscribed = () => {
-    markSubscribed();
-    setPaywallOpen(false);
-    if (pendingSearch) {
-      const target = pendingSearch;
-      setPendingSearch(null);
-      const pickSuffix = target.fromPick ? '&pick=buy' : '';
-      navigate(
-        `/analyzer?symbol=${encodeURIComponent(target.symbol)}&exchange=${target.exchange}${pickSuffix}`
-      );
-    }
-  };
-
   const handleLockedCardClick = (lockedItem?: TopPick) => {
-    setPendingSearch(
-      lockedItem ? { symbol: lockedItem.symbol, exchange: lockedItem.exchange, fromPick: true } : null
-    );
-    setPaywallOpen(true);
+    openUpgradeModal(lockedItem?.symbol);
   };
 
   return (
     <div className="flex-1 w-full max-w-full overflow-x-clip">
-      {/* Dismissible Notification Toast (Unsubscribe Confirmation or Locked Card Prompt) */}
-      {toastMsg && (
-        <div className="bg-blue-50 border-b border-blue-200 px-3 sm:px-4 py-3 w-full max-w-full">
-          <div className="max-w-7xl w-full mx-auto flex items-start sm:items-center justify-between gap-3 text-xs sm:text-sm font-medium text-blue-950 min-w-0">
-            <div className="flex items-start sm:items-center gap-2 min-w-0">
-              <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0 mt-0.5 sm:mt-0" />
-              <span className="leading-relaxed break-words">{toastMsg}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setToastMsg(null)}
-              aria-label="Close notice"
-              className="p-1 rounded-md text-blue-700 hover:bg-blue-100 cursor-pointer shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Mobile-First Responsive Hero Section */}
       <section className="bg-white border-b border-slate-200 py-5 sm:py-10 lg:py-16 w-full max-w-full overflow-x-clip">
         <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 lg:gap-x-12 lg:gap-y-6 items-start">
-          {/* Block 1: Compact Hero Header (order-1 on mobile, top-left on lg desktop) */}
+          {/* Block 1: Compact Hero Header */}
           <div className="order-1 lg:col-span-7 lg:col-start-1 lg:row-start-1 flex flex-col justify-end space-y-2.5 sm:space-y-4 min-w-0">
             <div className="text-[11px] sm:text-xs font-semibold text-blue-700 tracking-wide leading-snug">
               কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স প্ল্যাটফর্ম · DSE ও CSE
@@ -177,12 +112,12 @@ export function HomePage() {
             </p>
           </div>
 
-          {/* Block 2: BDApps (Robi & Cirkle) Subscription & OTP Card (order-2 above-the-fold on mobile, full right column on lg desktop) */}
+          {/* Block 2: Supabase Auth / Free Trial & Member Status Card */}
           <div className="order-2 lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 flex flex-col w-full min-w-0">
-            <BdappsSubscriptionCard isSubscribed={isSubscribed} />
+            <AuthCard initialMode="signup" embeddedInHero={true} />
           </div>
 
-          {/* Block 3: Quick Stock Search & Trust Metrics (order-3 below subscription card on mobile, bottom-left on lg desktop) */}
+          {/* Block 3: Quick Stock Search & Trust Metrics */}
           <div
             id="free-analysis-section"
             className="order-3 lg:col-span-7 lg:col-start-1 lg:row-start-2 flex flex-col justify-start space-y-5 min-w-0 pt-1 lg:pt-0 scroll-mt-20"
@@ -224,19 +159,14 @@ export function HomePage() {
               </button>
             </form>
 
-            {/* Real-Time Server-Enforced 24-Hour Free Trial Quota Status */}
+            {/* Free Quota Status (only shown when full access is not active) */}
             <FreeQuotaBanner
-              isSubscribed={isSubscribed}
+              isSubscribed={effectiveFullAccess}
               remaining={remaining}
               liveResetSeconds={liveResetSeconds}
-              onOpenPaywall={() => {
-                setPendingSearch(
-                  symbolInput.trim()
-                    ? { symbol: symbolInput.trim().toUpperCase(), exchange }
-                    : null
-                );
-                setPaywallOpen(true);
-              }}
+              onOpenPaywall={() =>
+                openUpgradeModal(symbolInput.trim() ? symbolInput.trim().toUpperCase() : undefined)
+              }
               className="max-w-xl"
             />
 
@@ -259,7 +189,7 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Dynamic Daily Strong Bullish Radar (2 Free + Remaining Locked Until Subscribed) */}
+      {/* Dynamic Daily Strong Bullish Radar (Full Access vs Top 2 Free Stocks Rule) */}
       <section className="py-12 sm:py-16 bg-slate-50 border-b border-slate-200 w-full max-w-full overflow-x-hidden">
         <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 min-w-0">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 sm:mb-10 min-w-0">
@@ -269,7 +199,13 @@ export function HomePage() {
                 {picks.length > 0 && (
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100/80 text-emerald-900 border border-emerald-200">
                     স্ক্রিনার ফিল্টারে {toBanglaDigits(picks.length)}টি টেকনিক্যাল ম্যাচ
-                    {!isSubscribed && lockedCount > 0 ? ` · ${toBanglaDigits(lockedCount)}টি লকড` : ''}
+                    {!effectiveFullAccess && lockedCount > 0 ? ` · ${toBanglaDigits(lockedCount)}টি লকড` : ''}
+                  </span>
+                )}
+                {picksData?.generated_at_bst && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-white text-slate-600 border border-slate-200">
+                    <Clock className="w-3 h-3 text-slate-400" />
+                    <span>আপডেট: {picksData.generated_at_bst}</span>
                   </span>
                 )}
               </div>
@@ -288,12 +224,12 @@ export function HomePage() {
           {/* Mandatory Self-Risk Disclaimer Banner above Live Radar */}
           <SelfRiskDisclaimerBanner className="mb-6" />
 
-          {!isSubscribed && lockedCount > 0 && (
+          {!effectiveFullAccess && lockedCount > 0 && (
             <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-blue-200/90 rounded-xl px-4 py-3 text-xs sm:text-sm">
               <div className="flex items-start sm:items-center gap-2 text-slate-700 min-w-0">
                 <Lock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5 sm:mt-0" />
                 <span>
-                  প্রথম ২টি কোয়ান্টিটেটিভ স্ক্রিনার ফলাফল দেখা <strong className="text-emerald-700">সম্পূর্ণ ফ্রি</strong>। বাকি {toBanglaDigits(lockedCount)}টি স্ক্রিনার ম্যাচ, আনলিমিটেড ড্যাশবোর্ড ও PDF/PNG রিসার্চ রিপোর্ট আনলক করতে সফটওয়্যার সাবস্ক্রিপশন নিন।
+                  প্রতিদিন শীর্ষ ২টি কোয়ান্টিটেটিভ স্ক্রিনার ফলাফল দেখা <strong className="text-emerald-700">সম্পূর্ণ ফ্রি</strong>। বাকি {toBanglaDigits(lockedCount)}টি স্ক্রিনার ম্যাচ, আনলিমিটেড ড্যাশবোর্ড ও ব্যক্তিগত ওয়াচলিস্ট আনলক করুন।
                 </span>
               </div>
               <button
@@ -301,7 +237,7 @@ export function HomePage() {
                 onClick={() => handleLockedCardClick()}
                 className="px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap self-start sm:self-center shrink-0 cursor-pointer"
               >
-                বাকি {toBanglaDigits(lockedCount)}টি আনলক করুন →
+                সাবস্ক্রিপশন কিনুন / Unlock Full Access →
               </button>
             </div>
           )}
@@ -369,7 +305,7 @@ export function HomePage() {
               {picks.map((item, idx) => {
                 const sectorLabel = findSectorBySymbol(item.symbol);
                 const isPositive = item.change_pct >= 0;
-                const isLocked = !isSubscribed && idx >= 2;
+                const isLocked = !effectiveFullAccess && idx >= 2;
 
                 if (isLocked) {
                   return (
@@ -384,10 +320,10 @@ export function HomePage() {
                           handleLockedCardClick(item);
                         }
                       }}
-                      aria-label={`কোয়ান্টিটেটিভ স্ক্রিনার ফলাফল #${idx + 1} আনলক করতে সাবস্ক্রাইব করুন`}
+                      aria-label={`কোয়ান্টিটেটিভ স্ক্রিনার ফলাফল #${idx + 1} আনলক করতে সাবস্ক্রিপশন কিনুন`}
                       className="relative overflow-hidden bg-white border border-slate-200 hover:border-blue-600/70 rounded-xl p-5 transition-all flex flex-col justify-between w-full min-w-0 cursor-pointer group focus:outline-none focus:ring-2 focus:ring-blue-700"
                     >
-                      {/* Redacted Blurred Underlying Placeholder (Zero Fake Prices) */}
+                      {/* Redacted Blurred Underlying Placeholder */}
                       <div aria-hidden="true" className="blur-[7px] select-none pointer-events-none opacity-60">
                         <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
                           <div>
@@ -429,7 +365,7 @@ export function HomePage() {
                       </div>
 
                       {/* Frosted Glass Lock Overlay */}
-                      <div className="absolute inset-0 bg-white/60 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center space-y-3">
+                      <div className="absolute inset-0 bg-white/65 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center space-y-3">
                         <div className="w-11 h-11 rounded-full bg-slate-900 text-white flex items-center justify-center shadow-sm group-hover:bg-blue-700 transition-colors">
                           <Lock className="w-5 h-5" />
                         </div>
@@ -439,12 +375,12 @@ export function HomePage() {
                             {sectorLabel} · #{idx + 1}
                           </div>
                           <p className="text-xs sm:text-[13px] font-bold text-slate-900 leading-snug">
-                            🔒 কোয়ান্টিটেটিভ স্ক্রিনার ফলাফল • সফটওয়্যার অ্যাক্সেস দিয়ে আনলক করুন
+                            🔒 কোয়ান্টিটেটিভ স্ক্রিনার ফলাফল • আনলক করতে ট্রায়াল বা সাবস্ক্রিপশন নিন
                           </p>
                         </div>
 
                         <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 group-hover:bg-blue-800 text-white text-xs font-semibold transition-colors">
-                          <span>Robi &amp; Cirkle দিয়ে আনলক করুন</span>
+                          <span>সাবস্ক্রিপশন কিনুন / Unlock Full Access</span>
                           <ArrowRight className="w-3.5 h-3.5" />
                         </span>
                       </div>
@@ -469,9 +405,9 @@ export function HomePage() {
                               #{toBanglaDigits(idx + 1)}
                             </span>
                             <h3 className="text-lg font-bold text-slate-900">{item.symbol}</h3>
-                            {!isSubscribed && idx < 2 && (
+                            {!effectiveFullAccess && idx < 2 && (
                               <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                                ফ্রি প্রিভিউ
+                                আজকের ফ্রি প্রিভিউ
                               </span>
                             )}
                           </div>
@@ -521,10 +457,8 @@ export function HomePage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between pt-3.5 gap-2 min-w-0">
-                      <span className="text-xs font-medium text-slate-600 truncate">
-                        {session.cardTiming}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between pt-3.5 gap-2 min-w-0">
+                      <WatchlistButton ticker={item.symbol} variant="compact" />
                       <button
                         type="button"
                         onClick={() => void launchAnalyzedSymbol(item.symbol, item.exchange, '&pick=buy')}
@@ -577,7 +511,7 @@ export function HomePage() {
               <MessageSquareText className="w-6 h-6 text-slate-800" />
               <h3 className="text-base font-bold text-slate-900">বাংলা রিসার্চ রিপোর্ট ও প্রো চার্ট</h3>
               <p className="text-slate-600 text-sm leading-relaxed">
-                শিক্ষামূলক ও নিজস্ব গবেষণার জন্য বাংলায় ২০-ইন্ডিকেটর সারাংশ, ডাউনলোডযোগ্য PDF/PNG রিসার্চ শিট, OCR ও ক্যান্ডেলস্টিক চার্ট।
+                শিক্ষামূলক ও নিজস্ব গবেষণার জন্য বাংলায় ২০-ইন্ডিকেটর সারাংশ, ডাউনলোডযোগ্য PDF/PNG রিসার্চ শিট, ব্যক্তিগত ওয়াচলিস্ট ও ক্যান্ডেলস্টিক চার্ট।
               </p>
             </div>
           </div>
@@ -594,7 +528,7 @@ export function HomePage() {
                 আপনার DSE ও CSE মার্কেট বিশ্লেষণকে ডেটা-চালিত করুন আজই
               </h2>
               <p className="text-slate-300 text-sm leading-relaxed">
-                সফটওয়্যার ও অ্যানালিটিক্স ড্যাশবোর্ড সাবস্ক্রিপশনের মাধ্যমে আপনার Robi &amp; Cirkle নম্বর দিয়ে যুক্ত হয়ে আনলিমিটেড স্ক্রিনার স্ক্যান, টেকনিক্যাল ইন্ডিকেটর ও ক্যান্ডেলস্টিক চার্ট ব্যবহার করুন।
+                ফ্রি অ্যাকাউন্ট তৈরি করে ফ্রি ট্রায়াল ও আপনার স্থায়ী ব্যক্তিগত ওয়াচলিস্ট ব্যবহার করুন—সাথে পান আনলিমিটেড স্ক্রিনার স্ক্যান, ২০-ইন্ডিকেটর ড্যাশবোর্ড ও ক্যান্ডেলস্টিক চার্ট।
               </p>
             </div>
             <div className="flex flex-wrap gap-3 shrink-0 w-full md:w-auto">
@@ -614,15 +548,6 @@ export function HomePage() {
           </div>
         </div>
       </section>
-      {/* Tamper-Proof 24-Hour Free Quota Paywall Modal */}
-      <FreeQuotaPaywallModal
-        isOpen={!isSubscribed && paywallOpen}
-        resetInSeconds={liveResetSeconds}
-        requestedSymbol={pendingSearch?.symbol}
-        totalSignalsCount={picks.length}
-        onClose={() => setPaywallOpen(false)}
-        onSubscribed={handleModalSubscribed}
-      />
     </div>
   );
 }

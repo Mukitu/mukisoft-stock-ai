@@ -691,11 +691,17 @@ export function readCachedTopPicks(): TopPicksResponse | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<TopPicksResponse> | null;
     if (!parsed || typeof parsed !== 'object') return null;
+    const lockedDate = getLockedTradingDateBst();
+    const cachedDate = parsed.trading_date ? String(parsed.trading_date).slice(0, 10) : '';
+    if (cachedDate && cachedDate < lockedDate) {
+      window.localStorage.removeItem(TOP_PICKS_CACHE_KEY);
+      return null;
+    }
     const verified = sanitizeVerifiedTopPicks(parsed.picks);
     if (verified.length === 0) return null;
     return {
       generated_at_bst: String(parsed.generated_at_bst || getBDMarketSession().bd_time),
-      trading_date: parsed.trading_date ? String(parsed.trading_date).slice(0, 10) : undefined,
+      trading_date: cachedDate || undefined,
       source: parsed.source === 'live_api' ? 'live_api' : 'daily_snapshot',
       live_unavailable: false,
       picks: verified,
@@ -836,7 +842,8 @@ function handleQuotaExceededResponse(data: unknown): never {
 export async function fetchStockAnalysis(
   symbol: string,
   exchange: Exchange,
-  onEdgeCache?: (cached: StockAnalysis) => void
+  onEdgeCache?: (cached: StockAnalysis) => void,
+  hasFullAccess = false
 ): Promise<StockAnalysis> {
   const cleanSym = symbol.trim().toUpperCase();
   if (!cleanSym) {
@@ -887,6 +894,9 @@ export async function fetchStockAnalysis(
 
   const data = await res.json().catch(() => null);
   if (res.status === 429) {
+    if (hasFullAccess) {
+      return fetchMarketTerminalHistory(cleanSym, exchange);
+    }
     handleQuotaExceededResponse(data);
   }
 
@@ -1148,6 +1158,173 @@ export async function analyzeDocuments(
 
   syncQuotaFromResponsePayload(data);
   return normalizeStockAnalysis(data, exchange);
+}
+
+export interface WatchlistSnapshotMetrics {
+  symbol: string;
+  exchange: Exchange;
+  price: number;
+  change_pct: number;
+  rsi: number;
+  s1: number;
+  r1: number;
+  signal?: string;
+  bull_votes?: number;
+  total_votes?: number;
+  source: 'daily_picks' | 'edge_cache' | 'live_api' | 'unavailable';
+}
+
+/**
+ * Resolves the latest market snapshot metrics (price, change %, RSI, S1/R1)
+ * for any ticker saved in the user's persistent personal watchlist.
+ */
+export async function resolveWatchlistTickerMetrics(
+  ticker: string,
+  livePicks: TopPick[] = [],
+  fetchLiveIfMissing = true
+): Promise<WatchlistSnapshotMetrics> {
+  const cleanSym = ticker.trim().toUpperCase();
+  const matchedPick = livePicks.find((p) => p.symbol.toUpperCase() === cleanSym);
+  const mlCache = await loadMlAnalysisCache();
+  const rawCached =
+    mlCache?.analyses?.[`DSE:${cleanSym}`] || mlCache?.analyses?.[`CSE:${cleanSym}`];
+  const cachedAnalysis =
+    rawCached && typeof rawCached === 'object' && rawCached.current_price
+      ? normalizeStockAnalysis(rawCached, (rawCached.exchange === 'CSE' ? 'CSE' : 'DSE'))
+      : null;
+
+  if (matchedPick) {
+    return {
+      symbol: cleanSym,
+      exchange: matchedPick.exchange,
+      price: matchedPick.price,
+      change_pct: matchedPick.change_pct,
+      rsi: matchedPick.rsi,
+      s1: cachedAnalysis?.support_resistance?.s1 ?? matchedPick.stop_loss,
+      r1: cachedAnalysis?.support_resistance?.r1 ?? matchedPick.target_price,
+      signal: matchedPick.signal,
+      bull_votes: matchedPick.bull_votes,
+      total_votes: matchedPick.total_votes ?? 20,
+      source: 'daily_picks',
+    };
+  }
+
+  if (cachedAnalysis) {
+    return {
+      symbol: cleanSym,
+      exchange: cachedAnalysis.exchange,
+      price: cachedAnalysis.current_price,
+      change_pct: cachedAnalysis.change_pct,
+      rsi: cachedAnalysis.rsi,
+      s1: cachedAnalysis.support_resistance?.s1 ?? cachedAnalysis.stop_loss,
+      r1: cachedAnalysis.support_resistance?.r1 ?? cachedAnalysis.target_price,
+      signal: cachedAnalysis.signal,
+      bull_votes: cachedAnalysis.bull_votes,
+      total_votes: cachedAnalysis.total_votes,
+      source: 'edge_cache',
+    };
+  }
+
+  if (fetchLiveIfMissing) {
+    try {
+      const live = await fetchMarketTerminalHistory(cleanSym, 'DSE');
+      return {
+        symbol: cleanSym,
+        exchange: live.exchange,
+        price: live.current_price,
+        change_pct: live.change_pct,
+        rsi: live.rsi,
+        s1: live.support_resistance?.s1 ?? live.stop_loss,
+        r1: live.support_resistance?.r1 ?? live.target_price,
+        signal: live.signal,
+        bull_votes: live.bull_votes,
+        total_votes: live.total_votes,
+        source: 'live_api',
+      };
+    } catch {
+      // Fall through to unavailable
+    }
+  }
+
+  return {
+    symbol: cleanSym,
+    exchange: 'DSE',
+    price: 0,
+    change_pct: 0,
+    rsi: 0,
+    s1: 0,
+    r1: 0,
+    source: 'unavailable',
+  };
+}
+
+export interface PaymentClaimPayload {
+  sender_number: string;
+  trx_id: string;
+  plan_months: number;
+  coupon_code?: string;
+  consent_accepted: boolean;
+}
+
+export interface PaymentClaimResponse {
+  status: 'approved' | 'pending';
+  request_id: string;
+  trx_id: string;
+  sender_number: string;
+  plan_months: number;
+  base_amount_bdt: number;
+  discount_amount_bdt: number;
+  final_amount_bdt: number;
+  coupon_code?: string | null;
+  subscription_ends_at?: string | null;
+  support_whatsapp_number: string;
+  support_email: string;
+}
+
+export class PaymentEndpointUnavailableError extends Error {
+  constructor() {
+    super('Payment verification endpoint is temporarily unavailable');
+    this.name = 'PaymentEndpointUnavailableError';
+  }
+}
+
+export async function submitPaymentClaim(
+  payload: PaymentClaimPayload,
+  accessToken: string
+): Promise<PaymentClaimResponse> {
+  let res: Response;
+  try {
+    res = await fetchFromApiWithFallback(
+      '/api/payments/submit-claim',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify(payload),
+      },
+      15_000
+    );
+  } catch {
+    throw new PaymentEndpointUnavailableError();
+  }
+
+  if (res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504) {
+    throw new PaymentEndpointUnavailableError();
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const detail =
+      data && typeof data.detail === 'string' && data.detail.trim()
+        ? data.detail
+        : 'পেমেন্ট রিকোয়েস্ট সাবমিট করা সম্ভব হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।';
+    throw new Error(detail);
+  }
+
+  return data as PaymentClaimResponse;
 }
 
 export async function submitContactMessage(payload: {
