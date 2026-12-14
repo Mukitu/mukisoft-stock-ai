@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Check,
@@ -42,6 +42,12 @@ interface AppliedCoupon {
   code: string;
   discount_percent: number;
 }
+
+type VerificationPhase = 'validating' | 'syncing' | 'activating';
+
+const POLL_MAX_ATTEMPTS = 5;
+const POLL_INTERVAL_MS = 3_000;
+const VERIFICATION_TOTAL_SECONDS = 15;
 
 const PRESET_MONTHS = [1, 3, 6, 12] as const;
 const BD_MOBILE_REGEX = /^01[3-9]\d{8}$/;
@@ -105,8 +111,17 @@ export function CheckoutModal({
   const [copiedNumber, setCopiedNumber] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [verifyingGateway, setVerifyingGateway] = useState(false);
+  const [verificationSecondsLeft, setVerificationSecondsLeft] = useState(
+    VERIFICATION_TOTAL_SECONDS
+  );
+  const [pollAttempt, setPollAttempt] = useState(1);
+  const [verificationPhase, setVerificationPhase] =
+    useState<VerificationPhase>('validating');
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [claimResult, setClaimResult] = useState<PaymentClaimResponse | null>(null);
+  const abortPollingRef = useRef(false);
+  const countdownTimerRef = useRef<number | null>(null);
 
   // Sync live platform_settings whenever modal opens
   useEffect(() => {
@@ -139,22 +154,35 @@ export function CheckoutModal({
     }
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
+      if (e.key === 'Escape' && !verifyingGateway) handleClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
       active = false;
       window.removeEventListener('keydown', onKey);
     };
-  }, [isOpen, user, handleClose]);
+  }, [isOpen, user, verifyingGateway, handleClose]);
 
-  // Reset transient submission result when modal closes
+  const stopVerificationTimers = () => {
+    abortPollingRef.current = true;
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+  };
+
+  // Reset transient submission result when modal closes & cleanup polling timers
   useEffect(() => {
     if (!isOpen) {
+      stopVerificationTimers();
+      setVerifyingGateway(false);
       setClaimResult(null);
       setSubmitError(null);
       setCopiedNumber(false);
     }
+    return () => {
+      stopVerificationTimers();
+    };
   }, [isOpen]);
 
   const effectiveSettings = liveSettings || DEFAULT_PLATFORM_SETTINGS;
@@ -329,48 +357,91 @@ export function CheckoutModal({
 
       const requestId = inserted?.id || '';
 
-      // 3. Verify directly against cPanel PHP gateway (https://payment.skillproof.top/index.php)
-      const gatewayResult = await verifyDirectCpanelGateway({
-        trxId: cleanTrx,
-        senderNumber: normalizedSender,
-        expectedAmount: finalAmountBdt,
-      });
+      // 3. Transition to SSLCommerz-style Secure Verification Overlay & 15s Auto-Polling (5 x 3s)
+      abortPollingRef.current = false;
+      setVerifyingGateway(true);
+      setPollAttempt(1);
+      setVerificationPhase('validating');
+      setVerificationSecondsLeft(VERIFICATION_TOTAL_SECONDS);
 
-      // 4. If matched & verified (amount >= final_amount_bdt), approve atomically via RPC
-      if (gatewayResult.verified && requestId) {
-        const { data: rpcData, error: rpcErr } = await supabase.rpc(
-          'approve_verified_payment_request',
-          {
-            p_request_id: requestId,
-            p_mode: 'auto',
-          }
-        );
+      if (countdownTimerRef.current !== null) {
+        window.clearInterval(countdownTimerRef.current);
+      }
+      countdownTimerRef.current = window.setInterval(() => {
+        setVerificationSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      }, 1000);
 
-        if (!rpcErr) {
-          await refreshProfile();
-          setClaimResult({
-            status: 'approved',
-            request_id: requestId,
-            trx_id: cleanTrx,
-            sender_number: normalizedSender,
-            plan_months: planMonths,
-            base_amount_bdt: baseAmountBdt,
-            discount_amount_bdt: discountAmountBdt,
-            final_amount_bdt: finalAmountBdt,
-            coupon_code: appliedCoupon?.code || null,
-            subscription_ends_at:
+      let matchedAndApproved = false;
+      let approvedEndsAt: string | null = null;
+
+      for (let attempt = 1; attempt <= POLL_MAX_ATTEMPTS; attempt++) {
+        if (abortPollingRef.current) break;
+        setPollAttempt(attempt);
+        setVerificationPhase(attempt === 1 ? 'validating' : 'syncing');
+
+        const gatewayResult = await verifyDirectCpanelGateway({
+          trxId: cleanTrx,
+          senderNumber: normalizedSender,
+          expectedAmount: finalAmountBdt,
+        });
+
+        if (abortPollingRef.current) break;
+
+        if (gatewayResult.verified && requestId) {
+          setVerificationPhase('activating');
+          const { data: rpcData, error: rpcErr } = await supabase.rpc(
+            'approve_verified_payment_request',
+            {
+              p_request_id: requestId,
+              p_mode: 'auto',
+            }
+          );
+
+          if (!rpcErr) {
+            approvedEndsAt =
               rpcData && typeof rpcData === 'object' && 'subscription_ends_at' in rpcData
                 ? String((rpcData as { subscription_ends_at?: string }).subscription_ends_at || '')
-                : null,
-            support_whatsapp_number: effectiveSettings.support_whatsapp_number,
-            support_email: effectiveSettings.support_email,
+                : null;
+            await refreshProfile();
+            matchedAndApproved = true;
+            break;
+          }
+        }
+
+        if (attempt < POLL_MAX_ATTEMPTS && !abortPollingRef.current) {
+          await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, POLL_INTERVAL_MS);
           });
-          onPaymentSuccess?.();
-          return;
         }
       }
 
-      // 5. Not yet found or amount short -> keep row as 'pending' and show WhatsApp/Email fallback
+      stopVerificationTimers();
+      setVerifyingGateway(false);
+
+      if (abortPollingRef.current && !matchedAndApproved) {
+        return;
+      }
+
+      if (matchedAndApproved) {
+        setClaimResult({
+          status: 'approved',
+          request_id: requestId,
+          trx_id: cleanTrx,
+          sender_number: normalizedSender,
+          plan_months: planMonths,
+          base_amount_bdt: baseAmountBdt,
+          discount_amount_bdt: discountAmountBdt,
+          final_amount_bdt: finalAmountBdt,
+          coupon_code: appliedCoupon?.code || null,
+          subscription_ends_at: approvedEndsAt,
+          support_whatsapp_number: effectiveSettings.support_whatsapp_number,
+          support_email: effectiveSettings.support_email,
+        });
+        onPaymentSuccess?.();
+        return;
+      }
+
+      // 4. All 5 attempts completed without match -> keep row 'pending' & show support fallback
       setClaimResult({
         status: 'pending',
         request_id: requestId,
@@ -386,6 +457,8 @@ export function CheckoutModal({
       });
       onPaymentSuccess?.();
     } catch (err) {
+      stopVerificationTimers();
+      setVerifyingGateway(false);
       setSubmitError(
         err instanceof Error ? err.message : 'পেমেন্ট সাবমিট করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।'
       );
@@ -437,9 +510,10 @@ export function CheckoutModal({
           </div>
           <button
             type="button"
+            disabled={verifyingGateway}
             onClick={handleClose}
             aria-label="Close modal"
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -466,14 +540,138 @@ export function CheckoutModal({
               </div>
               <AuthCard initialMode="signup" onSuccess={handleClose} />
             </>
+          ) : verifyingGateway ? (
+            <div className="space-y-5 py-1">
+              {/* Encrypted Gateway Header Badge */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900 text-white px-4 py-3 border border-slate-800">
+                <div className="inline-flex items-center gap-2 text-xs font-extrabold tracking-wide text-emerald-300">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>MukiSoft Secure Pay • Verified Gateway</span>
+                </div>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-bold text-emerald-300">
+                  <Lock className="w-3 h-3" />
+                  <span>256-Bit Encrypted</span>
+                </span>
+              </div>
+
+              {/* Circular 15-Second Countdown Timer */}
+              <div className="flex flex-col items-center justify-center py-2 space-y-2.5">
+                {(() => {
+                  const radius = 44;
+                  const circumference = 2 * Math.PI * radius;
+                  const progress = Math.max(
+                    0,
+                    Math.min(1, verificationSecondsLeft / VERIFICATION_TOTAL_SECONDS)
+                  );
+                  const strokeDashoffset = circumference * (1 - progress);
+                  return (
+                    <div className="relative w-28 h-28 flex items-center justify-center">
+                      <svg className="w-28 h-28 -rotate-90" viewBox="0 0 100 100">
+                        <circle
+                          cx="50"
+                          cy="50"
+                          r={radius}
+                          fill="none"
+                          stroke="#e2e8f0"
+                          strokeWidth="7"
+                        />
+                        <circle
+                          cx="50"
+                          cy="50"
+                          r={radius}
+                          fill="none"
+                          stroke="#1d4ed8"
+                          strokeWidth="7"
+                          strokeLinecap="round"
+                          strokeDasharray={circumference}
+                          strokeDashoffset={strokeDashoffset}
+                          style={{ transition: 'stroke-dashoffset 0.9s linear' }}
+                        />
+                      </svg>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center">
+                        <span className="text-2xl font-extrabold text-slate-900 font-mono-num tabular-nums">
+                          {toBanglaDigits(verificationSecondsLeft)}s
+                        </span>
+                        <span className="text-[10px] font-bold text-blue-700">
+                          ধাপ {toBanglaDigits(pollAttempt)}/{toBanglaDigits(POLL_MAX_ATTEMPTS)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div className="inline-flex items-center gap-2 text-[11px] font-mono-num text-slate-600 bg-slate-100 px-3 py-1 rounded-full">
+                  <span>TrxID: <strong className="text-slate-900">{trxId.trim().toUpperCase()}</strong></span>
+                  <span>·</span>
+                  <span>৳ <strong className="text-emerald-700">{toBanglaDigits(finalAmountBdt)}</strong></span>
+                </div>
+              </div>
+
+              {/* Live 3-Step Gateway Verification Indicators */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                {[
+                  {
+                    key: 'validating' as const,
+                    label: 'লেনদেন তথ্য যাচাই হচ্ছে (Validating TrxID)...',
+                    done: verificationPhase === 'syncing' || verificationPhase === 'activating',
+                    active: verificationPhase === 'validating',
+                  },
+                  {
+                    key: 'syncing' as const,
+                    label: 'পেমেন্ট সার্ভারের সাথে সংযোগ স্থাপন (Syncing with Gateway)...',
+                    done: verificationPhase === 'activating',
+                    active: verificationPhase === 'syncing',
+                  },
+                  {
+                    key: 'activating' as const,
+                    label: 'সাবস্ক্রিপশন সক্রিয় করা হচ্ছে (Activating Pro Access)...',
+                    done: false,
+                    active: verificationPhase === 'activating',
+                  },
+                ].map((step) => (
+                  <div key={step.key} className="flex items-center gap-3 text-xs">
+                    {step.done ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : step.active ? (
+                      <Loader2 className="w-4 h-4 text-blue-700 animate-spin shrink-0" />
+                    ) : (
+                      <span className="w-4 h-4 rounded-full border-2 border-slate-300 shrink-0" />
+                    )}
+                    <span
+                      className={
+                        step.done
+                          ? 'font-bold text-emerald-800'
+                          : step.active
+                            ? 'font-bold text-blue-900'
+                            : 'font-medium text-slate-400'
+                      }
+                    >
+                      {step.label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Polite Bengali Do-Not-Close Notice */}
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 text-center leading-relaxed">
+                অনুগ্রহ করে পেজটি রিফ্রেশ বা বন্ধ করবেন না — স্বয়ংক্রিয়ভাবে পেমেন্ট নিশ্চিত করা হচ্ছে।
+              </div>
+            </div>
           ) : claimResult?.status === 'approved' ? (
-            <div className="space-y-5 py-2 text-center">
-              <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-8 h-8" />
+            <div className="space-y-5 py-3 text-center">
+              <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
+                <span className="absolute inset-0 rounded-full bg-emerald-200 animate-ping opacity-60" />
+                <div className="relative w-16 h-16 rounded-full bg-emerald-100 border-2 border-emerald-500 text-emerald-700 flex items-center justify-center shadow-sm">
+                  <CheckCircle2 className="w-9 h-9" />
+                </div>
               </div>
               <div className="space-y-2">
-                <h3 className="text-lg font-extrabold text-slate-900">
-                  অভিনন্দন! আপনার সাবস্ক্রিপশন স্বয়ংক্রিয়ভাবে চালু হয়েছে
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>MukiSoft Secure Pay · Auto Verified</span>
+                </div>
+                <h3 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                  পেমেন্ট সফল হয়েছে! আপনার প্রো সাবস্ক্রিপশন চালু হয়েছে
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                   Transaction ID <strong className="font-mono-num text-slate-900">{claimResult.trx_id}</strong> যাচাই সম্পন্ন হয়েছে এবং আপনার অ্যাকাউন্টে{' '}
