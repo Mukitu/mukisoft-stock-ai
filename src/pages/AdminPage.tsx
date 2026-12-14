@@ -10,10 +10,13 @@ import {
   Copy,
   CreditCard,
   Crown,
+  Download,
+  FileSpreadsheet,
   Gift,
   Loader2,
   Lock,
   Plus,
+  Printer,
   RefreshCw,
   Save,
   Search,
@@ -43,6 +46,13 @@ import {
 
 type AdminTab = 'settings' | 'payments' | 'coupons' | 'users';
 type PaymentFilter = 'all' | 'pending' | 'approved' | 'rejected';
+type TimeframeFilter =
+  | 'all'
+  | 'this_month'
+  | 'last_month'
+  | 'last_2_months'
+  | 'last_3_months'
+  | 'specific_month';
 
 const PROTECTED_OWNER_EMAIL = 'mukituislamnishat@gmail.com';
 
@@ -101,6 +111,66 @@ function toLocalDateTimeInputValue(date: Date): string {
   )}:${pad(date.getMinutes())}`;
 }
 
+function getBstYearMonth(isoOrDate: string | Date): string {
+  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: MARKET_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+    }).format(d);
+  } catch {
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    return `${d.getFullYear()}-${m}`;
+  }
+}
+
+function shiftYearMonth(ym: string, deltaMonths: number): string {
+  const [yStr, mStr] = ym.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(y) || !Number.isFinite(m)) return ym;
+  const d = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  const safe = /^[=+\-@]/.test(str) && !/^-[0-9]/.test(str) ? `'${str}` : str;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function downloadUtf8Csv(
+  filename: string,
+  headers: string[],
+  rows: (string | number)[][]
+) {
+  const lines = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((r) => r.map(escapeCsvCell).join(',')),
+  ];
+  const csvContent = `\uFEFF${lines.join('\r\n')}`;
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function computeUserRemainingDays(u: UserProfile, nowMs: number): {
   days: number;
   kind: 'paid' | 'trial' | 'expired';
@@ -143,9 +213,15 @@ export function AdminPage() {
 
   // Tab 2: Payments filter & actions
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('pending');
+  const [timeframeFilter, setTimeframeFilter] = useState<TimeframeFilter>('all');
+  const [selectedMonthYm, setSelectedMonthYm] = useState<string>(() =>
+    getBstYearMonth(new Date())
+  );
+  const [couponFilter, setCouponFilter] = useState<string>('all');
   const [paymentSearch, setPaymentSearch] = useState('');
   const [copiedTrxId, setCopiedTrxId] = useState<string | null>(null);
   const [processingPaymentId, setProcessingPaymentId] = useState<string | null>(null);
+  const [bulkDeletingPayments, setBulkDeletingPayments] = useState(false);
 
   // Tab 3: Coupon Manager (Super Admin only)
   const [newCouponCode, setNewCouponCode] = useState('');
@@ -294,18 +370,154 @@ export function AdminPage() {
     return map;
   }, [payments]);
 
+  const totalPaidBdtByUserId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of payments) {
+      if (!p.user_id || p.status !== 'approved') continue;
+      map.set(p.user_id, (map.get(p.user_id) || 0) + Number(p.final_amount_bdt || 0));
+    }
+    return map;
+  }, [payments]);
+
+  const couponOptions = useMemo(() => {
+    const codeStats = new Map<string, { count: number; approvedRevenue: number }>();
+    for (const c of coupons) {
+      const code = c.code.trim().toUpperCase();
+      if (code && !codeStats.has(code)) {
+        codeStats.set(code, { count: 0, approvedRevenue: 0 });
+      }
+    }
+    for (const p of payments) {
+      const code = (p.coupon_code || '').trim().toUpperCase();
+      if (!code) continue;
+      const cur = codeStats.get(code) || { count: 0, approvedRevenue: 0 };
+      cur.count += 1;
+      if (p.status === 'approved') {
+        cur.approvedRevenue += Number(p.final_amount_bdt || 0);
+      }
+      codeStats.set(code, cur);
+    }
+    return Array.from(codeStats.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([code, stats]) => ({
+        code,
+        count: stats.count,
+        approvedRevenue: Math.round(stats.approvedRevenue),
+      }));
+  }, [coupons, payments]);
+
+  const currentBstYm = useMemo(() => getBstYearMonth(new Date()), []);
+
   const filteredPayments = useMemo(() => {
     const q = paymentSearch.trim().toLowerCase();
+    const lastMonthYm = shiftYearMonth(currentBstYm, -1);
+    const twoMonthsStartYm = shiftYearMonth(currentBstYm, -1);
+    const threeMonthsStartYm = shiftYearMonth(currentBstYm, -2);
+
     return payments.filter((p) => {
       if (paymentFilter !== 'all' && p.status !== paymentFilter) return false;
+
+      if (timeframeFilter !== 'all') {
+        const rowYm = getBstYearMonth(p.created_at);
+        if (!rowYm) return false;
+        if (timeframeFilter === 'this_month' && rowYm !== currentBstYm) return false;
+        if (timeframeFilter === 'last_month' && rowYm !== lastMonthYm) return false;
+        if (
+          timeframeFilter === 'last_2_months' &&
+          (rowYm < twoMonthsStartYm || rowYm > currentBstYm)
+        ) {
+          return false;
+        }
+        if (
+          timeframeFilter === 'last_3_months' &&
+          (rowYm < threeMonthsStartYm || rowYm > currentBstYm)
+        ) {
+          return false;
+        }
+        if (
+          timeframeFilter === 'specific_month' &&
+          selectedMonthYm &&
+          rowYm !== selectedMonthYm
+        ) {
+          return false;
+        }
+      }
+
+      if (couponFilter === 'none') {
+        if ((p.coupon_code || '').trim() !== '') return false;
+      } else if (couponFilter !== 'all') {
+        if ((p.coupon_code || '').trim().toUpperCase() !== couponFilter) return false;
+      }
+
       if (!q) return true;
       return (
         p.user_email.toLowerCase().includes(q) ||
         p.sender_number.toLowerCase().includes(q) ||
-        p.trx_id.toLowerCase().includes(q)
+        p.trx_id.toLowerCase().includes(q) ||
+        (p.coupon_code || '').toLowerCase().includes(q)
       );
     });
-  }, [payments, paymentFilter, paymentSearch]);
+  }, [
+    payments,
+    paymentFilter,
+    timeframeFilter,
+    selectedMonthYm,
+    couponFilter,
+    paymentSearch,
+    currentBstYm,
+  ]);
+
+  const filteredPaymentSummary = useMemo(() => {
+    let approvedCount = 0;
+    let pendingCount = 0;
+    let rejectedCount = 0;
+    let approvedGrossBdt = 0;
+    let approvedDiscountBdt = 0;
+    let approvedNetBdt = 0;
+    let allFilteredGrossBdt = 0;
+    let allFilteredDiscountBdt = 0;
+    let allFilteredNetBdt = 0;
+
+    for (const p of filteredPayments) {
+      const base = Number(p.base_amount_bdt || 0);
+      const disc = Number(p.discount_amount_bdt || 0);
+      const net = Number(p.final_amount_bdt || 0);
+
+      allFilteredGrossBdt += base;
+      allFilteredDiscountBdt += disc;
+      allFilteredNetBdt += net;
+
+      if (p.status === 'approved') {
+        approvedCount += 1;
+        approvedGrossBdt += base;
+        approvedDiscountBdt += disc;
+        approvedNetBdt += net;
+      } else if (p.status === 'pending') {
+        pendingCount += 1;
+      } else if (p.status === 'rejected') {
+        rejectedCount += 1;
+      }
+    }
+
+    return {
+      totalCount: filteredPayments.length,
+      approvedCount,
+      pendingCount,
+      rejectedCount,
+      approvedGrossBdt: Math.round(approvedGrossBdt),
+      approvedDiscountBdt: Math.round(approvedDiscountBdt),
+      approvedNetBdt: Math.round(approvedNetBdt),
+      allFilteredGrossBdt: Math.round(allFilteredGrossBdt),
+      allFilteredDiscountBdt: Math.round(allFilteredDiscountBdt),
+      allFilteredNetBdt: Math.round(allFilteredNetBdt),
+    };
+  }, [filteredPayments]);
+
+  const hasActivePaymentFilter =
+    paymentFilter !== 'all' ||
+    timeframeFilter !== 'all' ||
+    couponFilter !== 'all' ||
+    paymentSearch.trim() !== '';
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -319,6 +531,14 @@ export function AdminPage() {
       );
     });
   }, [users, userSearch, senderNumbersByUserId]);
+
+  const activePaidFilteredUsers = useMemo(() => {
+    const nowMs = Date.now();
+    return filteredUsers.filter((u) => {
+      const subMs = u.subscription_ends_at ? Date.parse(u.subscription_ends_at) : 0;
+      return Number.isFinite(subMs) && subMs > nowMs;
+    });
+  }, [filteredUsers]);
 
   if (loading || (user && profileLoading && !profile)) {
     return (
@@ -516,6 +736,267 @@ export function AdminPage() {
       notePlaceholder: 'যেমন: TrxID পাওয়া যায়নি বা টাকা কম পাঠানো হয়েছে...',
       confirmLabel: 'Reject নিশ্চিত করুন',
       onConfirm: (note) => executeRejectPayment(req, note),
+    });
+  };
+
+  // Exports & Bulk Delete for Payments
+  const timeframeLabelMap: Record<TimeframeFilter, string> = {
+    all: 'সব সময় (All Time)',
+    this_month: `এই মাস (${currentBstYm})`,
+    last_month: `গত মাস (${shiftYearMonth(currentBstYm, -1)})`,
+    last_2_months: `গত ২ মাস (${shiftYearMonth(currentBstYm, -1)} – ${currentBstYm})`,
+    last_3_months: `গত ৩ মাস (${shiftYearMonth(currentBstYm, -2)} – ${currentBstYm})`,
+    specific_month: `মাস: ${selectedMonthYm}`,
+  };
+
+  const handleExportPaidSubscribersCsv = () => {
+    const nowMs = Date.now();
+    const rows = activePaidFilteredUsers.map((u) => {
+      const phones = senderNumbersByUserId.get(u.id) || [];
+      const rem = computeUserRemainingDays(u, nowMs);
+      const totalPaid = Math.round(totalPaidBdtByUserId.get(u.id) || 0);
+      return [
+        u.full_name || '—',
+        u.email,
+        phones.length > 0 ? phones.join(' / ') : '—',
+        u.role,
+        formatBstDate(u.subscription_ends_at),
+        rem.days,
+        totalPaid,
+      ];
+    });
+
+    if (rows.length === 0) {
+      showToast('error', 'ডাউনলোড করার মতো কোনো সক্রিয় পেইড সাবস্ক্রাইবার পাওয়া যায়নি।');
+      return;
+    }
+
+    const totalRevenue = rows.reduce((sum, r) => sum + Number(r[6] || 0), 0);
+    rows.push(['TOTAL ACTIVE PAID', `${rows.length} users`, '', '', '', '', totalRevenue]);
+
+    downloadUtf8Csv(
+      `mukisoft-paid-subscribers-${currentBstYm}.csv`,
+      [
+        'Full Name',
+        'Email',
+        'Phone / Sender Number',
+        'Role',
+        'Subscription Ends (BST)',
+        'Remaining Days',
+        'Total Paid BDT',
+      ],
+      rows
+    );
+    showToast('success', `${activePaidFilteredUsers.length} জন সক্রিয় পেইড সাবস্ক্রাইবারের CSV ডাউনলোড হয়েছে।`);
+  };
+
+  const handleExportFilteredPaymentsCsv = () => {
+    if (filteredPayments.length === 0) {
+      showToast('error', 'এক্সপোর্ট করার মতো কোনো পেমেন্ট রেকর্ড নেই।');
+      return;
+    }
+
+    const rows: (string | number)[][] = filteredPayments.map((p) => [
+      formatBstDate(p.created_at),
+      p.user_email,
+      p.sender_number,
+      p.trx_id,
+      p.plan_months,
+      p.coupon_code || '—',
+      Math.round(Number(p.base_amount_bdt || 0)),
+      Math.round(Number(p.discount_amount_bdt || 0)),
+      Math.round(Number(p.final_amount_bdt || 0)),
+      p.status,
+      p.verification_mode,
+    ]);
+
+    rows.push([
+      `FILTERED TOTAL (${filteredPaymentSummary.totalCount} txns)`,
+      `Approved: ${filteredPaymentSummary.approvedCount} | Pending: ${filteredPaymentSummary.pendingCount} | Rejected: ${filteredPaymentSummary.rejectedCount}`,
+      '',
+      '',
+      '',
+      couponFilter === 'all' ? 'All' : couponFilter,
+      filteredPaymentSummary.allFilteredGrossBdt,
+      filteredPaymentSummary.allFilteredDiscountBdt,
+      filteredPaymentSummary.allFilteredNetBdt,
+      '',
+      '',
+    ]);
+
+    rows.push([
+      `APPROVED COLLECTED REVENUE (${filteredPaymentSummary.approvedCount} txns)`,
+      timeframeLabelMap[timeframeFilter],
+      '',
+      '',
+      '',
+      '',
+      filteredPaymentSummary.approvedGrossBdt,
+      filteredPaymentSummary.approvedDiscountBdt,
+      filteredPaymentSummary.approvedNetBdt,
+      'approved',
+      '',
+    ]);
+
+    const slug = `${timeframeFilter}${couponFilter !== 'all' ? `-${couponFilter.toLowerCase()}` : ''}`;
+    downloadUtf8Csv(
+      `mukisoft-payments-report-${slug}-${currentBstYm}.csv`,
+      [
+        'Date (BST)',
+        'User Email',
+        'Sender Number',
+        'TrxID',
+        'Plan Months',
+        'Coupon Code',
+        'Base BDT',
+        'Discount BDT',
+        'Net Paid BDT',
+        'Status',
+        'Verification Mode',
+      ],
+      rows
+    );
+    showToast('success', `${filteredPayments.length}-টি পেমেন্ট রেকর্ডের CSV রিপোর্ট ডাউনলোড হয়েছে।`);
+  };
+
+  const handlePrintPaymentsReport = () => {
+    if (filteredPayments.length === 0) {
+      showToast('error', 'প্রিন্ট করার মতো কোনো পেমেন্ট রেকর্ড নেই।');
+      return;
+    }
+
+    const printWin = window.open('', '_blank', 'width=1050,height=780');
+    if (!printWin) {
+      showToast('error', 'পপ-আপ ব্লক করা আছে — অনুগ্রহ করে ব্রাউজারে পপ-আপ অনুমতি দিন।');
+      return;
+    }
+
+    const rowsHtml = filteredPayments
+      .map(
+        (p) => `
+        <tr>
+          <td>${escapeHtml(formatBstDate(p.created_at))}</td>
+          <td>${escapeHtml(p.user_email)}<br/><small style="color:#64748b">${escapeHtml(p.sender_number)}</small></td>
+          <td style="font-family:monospace;font-weight:700">${escapeHtml(p.trx_id)}</td>
+          <td style="text-align:center">${escapeHtml(p.plan_months)}m</td>
+          <td>${escapeHtml(p.coupon_code || '—')}</td>
+          <td style="text-align:right">৳${Math.round(Number(p.base_amount_bdt || 0))}</td>
+          <td style="text-align:right">৳${Math.round(Number(p.discount_amount_bdt || 0))}</td>
+          <td style="text-align:right;font-weight:700">৳${Math.round(Number(p.final_amount_bdt || 0))}</td>
+          <td>${escapeHtml(p.status)} (${escapeHtml(p.verification_mode)})</td>
+        </tr>`
+      )
+      .join('');
+
+    const html = `<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8" />
+  <title>MukiSoft Stock AI — Payment & Coupon Financial Report</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 24px; font-size: 12px; }
+    h1 { font-size: 18px; margin: 0 0 4px 0; }
+    .meta { color: #475569; font-size: 11px; margin-bottom: 16px; }
+    .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+    .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; background: #f8fafc; }
+    .card .lbl { font-size: 10px; color: #64748b; text-transform: uppercase; }
+    .card .val { font-size: 16px; font-weight: 800; margin-top: 3px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    th, td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; vertical-align: top; }
+    th { background: #f1f5f9; font-weight: 700; }
+    tfoot td { background: #ecfdf5; font-weight: 800; }
+    @media print { body { margin: 10mm; } }
+  </style>
+</head>
+<body>
+  <h1>MukiSoft Stock AI — Payment &amp; Coupon Financial Report</h1>
+  <div class="meta">
+    Generated: ${escapeHtml(formatBstDate(new Date().toISOString()))} (BST) &nbsp;|&nbsp;
+    Timeframe: ${escapeHtml(timeframeLabelMap[timeframeFilter])} &nbsp;|&nbsp;
+    Coupon: ${escapeHtml(couponFilter === 'all' ? 'All Coupons' : couponFilter === 'none' ? 'No Coupon' : couponFilter)} &nbsp;|&nbsp;
+    Status: ${escapeHtml(paymentFilter.toUpperCase())}
+  </div>
+  <div class="summary">
+    <div class="card"><div class="lbl">Transactions</div><div class="val">${filteredPaymentSummary.totalCount}</div><div style="font-size:10px;color:#475569">App: ${filteredPaymentSummary.approvedCount} · Pen: ${filteredPaymentSummary.pendingCount} · Rej: ${filteredPaymentSummary.rejectedCount}</div></div>
+    <div class="card"><div class="lbl">Approved Gross</div><div class="val">৳ ${filteredPaymentSummary.approvedGrossBdt}</div></div>
+    <div class="card"><div class="lbl">Coupon Discount</div><div class="val">-৳ ${filteredPaymentSummary.approvedDiscountBdt}</div></div>
+    <div class="card"><div class="lbl">Net Collected Revenue</div><div class="val" style="color:#047857">৳ ${filteredPaymentSummary.approvedNetBdt}</div></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Date (BST)</th><th>User &amp; Sender</th><th>TrxID</th><th>Plan</th><th>Coupon</th><th>Base</th><th>Discount</th><th>Net Paid</th><th>Status / Mode</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+    <tfoot>
+      <tr>
+        <td colspan="5">Approved Collected Revenue Total (${filteredPaymentSummary.approvedCount} approved txns)</td>
+        <td style="text-align:right">৳${filteredPaymentSummary.approvedGrossBdt}</td>
+        <td style="text-align:right">-৳${filteredPaymentSummary.approvedDiscountBdt}</td>
+        <td style="text-align:right">৳${filteredPaymentSummary.approvedNetBdt}</td>
+        <td>—</td>
+      </tr>
+    </tfoot>
+  </table>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    window.setTimeout(() => {
+      printWin.print();
+    }, 250);
+  };
+
+  const executeBulkDeletePayments = async (rowsToDelete: AdminPaymentRequest[]) => {
+    if (!isSuperAdmin || rowsToDelete.length === 0) return;
+    setBulkDeletingPayments(true);
+    try {
+      const ids = rowsToDelete.map((r) => r.id);
+      const chunkSize = 200;
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const batch = ids.slice(i, i + chunkSize);
+        const { error } = await supabase.from('payment_requests').delete().in('id', batch);
+        if (error) {
+          showToast('error', `পেমেন্ট ডিলিট করা যায়নি: ${error.message}`);
+          return;
+        }
+      }
+      showToast(
+        'success',
+        `${rowsToDelete.length}-টি পেমেন্ট রিকোয়েস্ট স্থায়ীভাবে মুছে ফেলা হয়েছে (ইউজারের সাবস্ক্রিপশন মেয়াদ অপরিবর্তিত রয়েছে)।`
+      );
+      await loadAdminData();
+    } finally {
+      setBulkDeletingPayments(false);
+    }
+  };
+
+  const requestBulkDeletePayments = (scope: 'all' | 'filtered') => {
+    if (!isSuperAdmin) return;
+    const targets = scope === 'all' ? payments : filteredPayments;
+    if (targets.length === 0) return;
+
+    setConfirmAction({
+      tone: 'danger',
+      title:
+        scope === 'all'
+          ? 'সব পেমেন্ট রিকোয়েস্ট ডিলিট সতর্কতা (Delete All)'
+          : 'ফিল্টার করা পেমেন্ট ডিলিট সতর্কতা (Delete Filtered)',
+      message: `আপনি কি নিশ্চিত যে ${targets.length}-টি পেমেন্ট রিকোয়েস্ট স্থায়ীভাবে মুছে ফেলতে চান? এটি আর ফিরিয়ে আনা যাবে না।`,
+      details: [
+        { label: 'Scope', value: scope === 'all' ? 'All Payment Requests' : 'Currently Filtered Requests' },
+        { label: 'Records to Delete', value: `${targets.length} টি`, mono: true },
+        {
+          label: 'User Access Impact',
+          value: 'কোনো ইউজারের সক্রিয় সাবস্ক্রিপশন মেয়াদ কমবে না বা রিসেট হবে না',
+        },
+      ],
+      confirmLabel: `হ্যাঁ, ${targets.length}-টি মুছে ফেলুন`,
+      onConfirm: () => executeBulkDeletePayments(targets),
     });
   };
 
@@ -1077,6 +1558,54 @@ export function AdminPage() {
         </div>
       </section>
 
+      {/* Executive Reports & Quick Export Control Bar */}
+      <section className="bg-gradient-to-r from-slate-900 via-slate-800 to-blue-950 text-white rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xs">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-300 uppercase tracking-wider">
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>রিপোর্ট ও এক্সপোর্ট (Reports &amp; Export)</span>
+          </div>
+          <p className="text-xs text-slate-200">
+            মাসিক ও কুপন-ভিত্তিক আর্থিক রিপোর্ট, সক্রিয় পেইড সাবস্ক্রাইবার CSV এবং প্রিন্ট-রেডি PDF এক্সপোর্ট করুন।
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportPaidSubscribersCsv}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>সক্রিয় পেইড সাবস্ক্রাইবার ({toBanglaDigits(activePaidFilteredUsers.length)}) CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('payments');
+              handleExportFilteredPaymentsCsv();
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>পেমেন্ট/কুপন রিপোর্ট CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('payments');
+              handlePrintPaymentsReport();
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>প্রিন্ট / PDF রিপোর্ট</span>
+          </button>
+        </div>
+      </section>
+
       {/* Main Navigation Tabs */}
       <section className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
         <div className="border-b border-slate-200 bg-slate-50/70 px-3 sm:px-6 pt-3 flex flex-wrap gap-2">
@@ -1307,7 +1836,8 @@ export function AdminPage() {
         {/* TAB 2: PAYMENT REQUESTS */}
         {activeTab === 'payments' && (
           <div className="p-4 sm:p-6 space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {/* Status Filter + Search + Export/Bulk Delete Toolbar */}
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 {(
                   [
@@ -1332,15 +1862,185 @@ export function AdminPage() {
                 ))}
               </div>
 
-              <div className="relative w-full lg:w-80">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={paymentSearch}
-                  onChange={(e) => setPaymentSearch(e.target.value)}
-                  placeholder="Email, Sender বা TrxID খুঁজুন..."
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3.5 py-2 text-xs sm:text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={paymentSearch}
+                    onChange={(e) => setPaymentSearch(e.target.value)}
+                    placeholder="Email, Sender, TrxID বা Coupon..."
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3.5 py-2 text-xs text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleExportFilteredPaymentsCsv}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>রিপোর্ট ডাউনলোড (CSV)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handlePrintPaymentsReport}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>প্রিন্ট / PDF রিপোর্ট</span>
+                </button>
+
+                {isSuperAdmin && hasActivePaymentFilter && filteredPayments.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={bulkDeletingPayments}
+                    onClick={() => requestBulkDeletePayments('filtered')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 text-xs font-bold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>ফিল্টার করাগুলো মুছুন ({filteredPayments.length})</span>
+                  </button>
+                )}
+
+                {isSuperAdmin && payments.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={bulkDeletingPayments}
+                    onClick={() => requestBulkDeletePayments('all')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>সব পেমেন্ট মুছুন (Delete All)</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Monthly, Multi-Month & Promo Coupon Filters */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-slate-600 mr-1 inline-flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5 text-blue-700" />
+                  <span>সময়কাল:</span>
+                </span>
+                {(
+                  [
+                    { key: 'this_month', label: 'এই মাস (This Month)' },
+                    { key: 'last_month', label: 'গত মাস (Last Month)' },
+                    { key: 'last_2_months', label: 'গত ২ মাস (Last 2 Months)' },
+                    { key: 'last_3_months', label: 'গত ৩ মাস (Last 3 Months)' },
+                    { key: 'all', label: 'সব সময় (All Time)' },
+                  ] as { key: TimeframeFilter; label: string }[]
+                ).map((tf) => (
+                  <button
+                    key={tf.key}
+                    type="button"
+                    onClick={() => setTimeframeFilter(tf.key)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      timeframeFilter === tf.key
+                        ? 'bg-blue-700 text-white border-blue-700'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tf.label}
+                  </button>
+                ))}
+
+                <div className="inline-flex items-center gap-1.5 ml-1">
+                  <input
+                    type="month"
+                    value={selectedMonthYm}
+                    onChange={(e) => {
+                      setSelectedMonthYm(e.target.value);
+                      setTimeframeFilter('specific_month');
+                    }}
+                    aria-label="নির্দিষ্ট মাস নির্বাচন (YYYY-MM)"
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-mono-num border outline-none ${
+                      timeframeFilter === 'specific_month'
+                        ? 'border-blue-700 bg-blue-50 text-blue-900 font-bold'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor="coupon-filter-select"
+                  className="text-[11px] font-bold text-slate-600 inline-flex items-center gap-1"
+                >
+                  <Tag className="w-3.5 h-3.5 text-indigo-700" />
+                  <span>কুপন ফিল্টার:</span>
+                </label>
+                <select
+                  id="coupon-filter-select"
+                  value={couponFilter}
+                  onChange={(e) => setCouponFilter(e.target.value)}
+                  className="bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-700"
+                >
+                  <option value="all">All Coupons (সব কুপন)</option>
+                  <option value="none">No Coupon (কুপন ছাড়া)</option>
+                  {couponOptions.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.code} ({opt.count} txns · ৳{opt.approvedRevenue})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Live Filtered Financial Summary Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="text-[11px] font-semibold text-slate-500">
+                  ফিল্টারকৃত লেনদেন (Transactions)
+                </div>
+                <div className="text-xl font-extrabold text-slate-900 font-mono-num mt-0.5">
+                  {toBanglaDigits(filteredPaymentSummary.totalCount)} টি
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Approved: <strong className="text-emerald-700">{filteredPaymentSummary.approvedCount}</strong> · Pending:{' '}
+                  <strong className="text-amber-700">{filteredPaymentSummary.pendingCount}</strong> · Rejected:{' '}
+                  <strong className="text-rose-700">{filteredPaymentSummary.rejectedCount}</strong>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="text-[11px] font-semibold text-slate-500">
+                  মোট গ্রস মূল্য (Approved Gross BDT)
+                </div>
+                <div className="text-xl font-extrabold text-slate-900 font-mono-num mt-0.5">
+                  ৳ {toBanglaDigits(filteredPaymentSummary.approvedGrossBdt)}
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  All filtered sum: ৳{filteredPaymentSummary.allFilteredGrossBdt}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="text-[11px] font-semibold text-slate-500">
+                  মোট কুপন ছাড় (Coupon Discount BDT)
+                </div>
+                <div className="text-xl font-extrabold text-indigo-700 font-mono-num mt-0.5">
+                  -৳ {toBanglaDigits(filteredPaymentSummary.approvedDiscountBdt)}
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  {couponFilter === 'all' ? 'All coupons combined' : `Coupon: ${couponFilter}`}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+                <div className="text-[11px] font-bold text-emerald-900">
+                  নিট আদায়কৃত আয় (Net Collected Revenue)
+                </div>
+                <div className="text-xl font-extrabold text-emerald-700 font-mono-num mt-0.5">
+                  ৳ {toBanglaDigits(filteredPaymentSummary.approvedNetBdt)}
+                </div>
+                <div className="text-[11px] text-emerald-800/80 mt-0.5">
+                  {timeframeLabelMap[timeframeFilter]}
+                </div>
               </div>
             </div>
 
@@ -1668,19 +2368,30 @@ export function AdminPage() {
         {/* TAB 4: USER DIRECTORY & GRANT FREE ACCESS */}
         {activeTab === 'users' && (
           <div className="p-4 sm:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="text-xs text-slate-600">
-                মোট {toBanglaDigits(filteredUsers.length)} জন ব্যবহারকারী প্রদর্শিত হচ্ছে
+                মোট {toBanglaDigits(filteredUsers.length)} জন ব্যবহারকারী প্রদর্শিত হচ্ছে (সক্রিয় পেইড:{' '}
+                <strong className="text-emerald-700">{toBanglaDigits(activePaidFilteredUsers.length)}</strong> জন)
               </div>
-              <div className="relative w-full sm:w-96">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={userSearch}
-                  onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Gmail/ইমেইল, নাম বা প্রেরক ফোন নম্বর দিয়ে খুঁজুন..."
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3.5 py-2 text-xs sm:text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
-                />
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleExportPaidSubscribersCsv}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>সক্রিয় পেইড সাবস্ক্রাইবার ডাউনলোড (Export Paid CSV)</span>
+                </button>
+                <div className="relative w-full sm:w-80">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Gmail/ইমেইল, নাম বা প্রেরক ফোন নম্বর দিয়ে খুঁজুন..."
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3.5 py-2 text-xs sm:text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                  />
+                </div>
               </div>
             </div>
 

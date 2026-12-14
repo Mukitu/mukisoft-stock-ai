@@ -214,6 +214,13 @@ create policy "Users can view own payment_requests or admin/super_admin views al
   to authenticated
   using (auth.uid() = user_id or public.is_admin_or_super_admin());
 
+drop policy if exists "Only super_admin can delete payment_requests" on public.payment_requests;
+create policy "Only super_admin can delete payment_requests"
+  on public.payment_requests
+  for delete
+  to authenticated
+  using (public.is_super_admin());
+
 -- Enable Supabase Realtime on platform_settings (safe if already added)
 do $$
 begin

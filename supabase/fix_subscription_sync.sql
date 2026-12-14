@@ -268,6 +268,14 @@ begin
 end;
 $$;
 
+-- 5. Ensure super_admin DELETE policy on payment_requests (does not affect user_profiles)
+drop policy if exists "Only super_admin can delete payment_requests" on public.payment_requests;
+create policy "Only super_admin can delete payment_requests"
+  on public.payment_requests
+  for delete
+  to authenticated
+  using (public.is_super_admin());
+
 -- 4. Ensure Realtime publication includes user_profiles & platform_settings
 do $$
 begin
