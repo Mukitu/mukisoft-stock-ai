@@ -719,7 +719,32 @@ async def call_groq_chat(messages: list[dict[str, Any]], max_tokens: int = 340, 
     raise ValueError(last_err)
 
 
+def _ensure_pivot_fields(result: dict[str, Any]) -> dict[str, Any]:
+    """Guarantees classical Pivot Point (P = (High + Low + Close) / 3) and status on analysis payloads."""
+    price = round(float(result.get("current_price") or 0.0), 2)
+    sr = dict(result.get("support_resistance") or {})
+    raw_pivot = result.get("pivot_point", sr.get("pivot_point"))
+    if isinstance(raw_pivot, (int, float)) and raw_pivot > 0:
+        pivot_point = round(float(raw_pivot), 2)
+    else:
+        history = result.get("chart_history") or []
+        latest_bar = history[-1] if isinstance(history, list) and history else {}
+        close_v = float(latest_bar.get("close") or price)
+        high_v = max(float(latest_bar.get("high") or close_v), close_v)
+        low_v = min(float(latest_bar.get("low") or close_v), close_v)
+        pivot_point = round((high_v + low_v + close_v) / 3.0, 2) if close_v > 0 else price
+
+    pivot_status = "above_pivot" if price >= pivot_point else "below_pivot"
+    sr["pivot_point"] = pivot_point
+    sr["pivot_status"] = pivot_status
+    result["pivot_point"] = pivot_point
+    result["pivot_status"] = pivot_status
+    result["support_resistance"] = sr
+    return result
+
+
 def build_deterministic_bangla_advice(result: dict[str, Any]) -> str:
+    _ensure_pivot_fields(result)
     symbol = result["symbol"]
     exchange = result["exchange"]
     price = float(result["current_price"])
@@ -728,6 +753,8 @@ def build_deterministic_bangla_advice(result: dict[str, Any]) -> str:
     confidence = float(result["confidence"])
     target = float(result["target_price"])
     stop_loss = float(result["stop_loss"])
+    pivot_point = float(result["pivot_point"])
+    pivot_status_bn = "উপরে" if result.get("pivot_status") == "above_pivot" else "নিচে"
     bull_votes = int(result["bull_votes"])
     bear_votes = int(result.get("bear_votes", 20 - bull_votes))
     indicators = result.get("indicators") or {}
@@ -750,7 +777,7 @@ def build_deterministic_bangla_advice(result: dict[str, Any]) -> str:
         f"বর্তমানে {symbol} ({exchange}) শেয়ারটির সর্বশেষ বাজার দর ৳{price:.2f} ({change_pct:+.2f}%) এবং ২০টি টেকনিক্যাল সূচকের মধ্যে "
         f"{bull_votes}টি ইতিবাচক ও {bear_votes}টি সতর্কতামূলক অবস্থানে রয়েছে (XGBoost মডেল স্কোর {confidence:.1f}%)। "
         f"RSI(14) মান {rsi:.1f}, ভলিউম রেশিও {vol_ratio:.2f}x; {trend_note} এবং {momentum_note}। "
-        f"মডেল রেফারেন্স রেজিস্ট্যান্স (R1) ৳{target:.2f} এবং টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1) ৳{stop_loss:.2f} "
+        f"ক্লাসিক্যাল পিভট পয়েন্ট (P) ৳{pivot_point:.2f} (দর পিভটের {pivot_status_bn}), মডেল রেফারেন্স রেজিস্ট্যান্স (R1) ৳{target:.2f} এবং টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1) ৳{stop_loss:.2f} "
         f"(কেবল শিক্ষামূলক ও রিসার্চ রেফারেন্স; বিনিয়োগ পরামর্শ নয়)।"
     )
 
@@ -771,6 +798,7 @@ def _sanitize_or_fallback_ai_advice(raw_text: str, fallback: str) -> str:
 
 
 async def generate_humanized_advice(result: dict[str, Any], extra_info: str = "") -> str:
+    _ensure_pivot_fields(result)
     symbol = result["symbol"]
     exchange = result["exchange"]
     price = float(result["current_price"])
@@ -780,6 +808,8 @@ async def generate_humanized_advice(result: dict[str, Any], extra_info: str = ""
     confidence = float(result["confidence"])
     target = float(result["target_price"])
     stop_loss = float(result["stop_loss"])
+    pivot_point = float(result["pivot_point"])
+    pivot_status = str(result["pivot_status"])
     bull_votes = int(result["bull_votes"])
     indicators = result.get("indicators") or {}
     sma20 = float(indicators.get("sma20", price))
@@ -799,6 +829,7 @@ async def generate_humanized_advice(result: dict[str, Any], extra_info: str = ""
         f"Stock: {symbol} ({exchange}), Latest Price: {price:.2f} BDT ({change_pct:+.2f}%), "
         f"RSI(14): {rsi:.1f}, SMA(20): {sma20:.2f}, EMA(20): {ema20:.2f}, MACD Hist: {macd_hist:.4f}, Vol Ratio: {vol_ratio:.2f}x, "
         f"Technical Score: {signal} ({bull_votes}/20 positive indicators, Model Score {confidence:.1f}%), "
+        f"Pivot Point (P): {pivot_point:.2f} BDT ({pivot_status}), "
         f"Model Reference Resistance (R1): {target:.2f} BDT, Technical Support / Risk Boundary (S1): {stop_loss:.2f} BDT. Data Source: {extra_info}"
     )
     try:
@@ -2282,7 +2313,7 @@ async def fetch_and_analyze_stock(
         price_stale = warm_ts > 0 and warm_price > 0 and abs(warm_price - cached_price) > 1e-4
         board_newer = max(warm_ts, _WARM_LOOKUP_UPDATED_TS) > cached_ts > 0
         if not price_stale and not board_newer:
-            out = {k: v for k, v in cached.items() if k != "_cached_ts"}
+            out = _ensure_pivot_fields({k: v for k, v in cached.items() if k != "_cached_ts"})
             out["session"] = session
             out["intraday_history"] = _get_intraday_ticks(exchange, symbol)
             return out
@@ -2299,7 +2330,7 @@ async def fetch_and_analyze_stock(
         merged_df = _merge_quote_into_df(df, latest_warm)
         if merged_df is not None and len(merged_df) > 0:
             df = merged_df
-    result = analyze_ohlcv_dataframe(symbol, exchange, df, source_label=source_label)
+    result = _ensure_pivot_fields(analyze_ohlcv_dataframe(symbol, exchange, df, source_label=source_label))
     if AI_API_KEY and not skip_llm:
         try:
             result["ai_analysis_bn"] = await asyncio.wait_for(
@@ -3152,8 +3183,10 @@ async def analyze_manual_stock(request: Request, payload: ManualStockInput):
         yesterday_close=payload.yesterday_close,
         volume=payload.volume,
     )
-    result = analyze_ohlcv_dataframe(
-        clean_symbol, payload.exchange, df, source_label="User Verified OHLCV Input"
+    result = _ensure_pivot_fields(
+        analyze_ohlcv_dataframe(
+            clean_symbol, payload.exchange, df, source_label="User Verified OHLCV Input"
+        )
     )
     try:
         result["ai_analysis_bn"] = await asyncio.wait_for(
@@ -3448,7 +3481,9 @@ async def analyze_document(
         else:
             df = build_manual_ohlcv_frame(o, h, l, c, ycp, vol)
 
-        result = analyze_ohlcv_dataframe(final_symbol, exchange, df, source_label=f"AI Document OCR ({len(files)} file)")
+        result = _ensure_pivot_fields(
+            analyze_ohlcv_dataframe(final_symbol, exchange, df, source_label=f"AI Document OCR ({len(files)} file)")
+        )
         try:
             result["ai_analysis_bn"] = await asyncio.wait_for(
                 generate_humanized_advice(result, f"Extracted from {len(files)} uploaded document(s)"),

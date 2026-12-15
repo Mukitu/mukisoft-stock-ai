@@ -52,6 +52,26 @@ export function BanglaReportCard({
           <span className="font-mono-num">{report.supportResistanceNote}</span>
         </li>
         <li>
+          <strong className="text-slate-900">পিভট পয়েন্ট (P):</strong>{' '}
+          <span className="font-mono-num font-semibold text-slate-900">
+            ৳{report.pivotPoint.toFixed(2)}
+          </span>{' '}
+          <span
+            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border align-middle ml-1 ${
+              report.pivotStatus === 'above_pivot'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-rose-50 text-rose-700 border-rose-200'
+            }`}
+          >
+            {report.pivotStatus === 'above_pivot'
+              ? 'পিভট লেভেলের উপরে ট্রেড করছে'
+              : 'পিভট লেভেলের নিচে ট্রেড করছে'}
+          </span>{' '}
+          <span className="text-slate-600 text-xs font-mono-num">
+            (বর্তমান দর ৳{analysis.current_price.toFixed(2)})
+          </span>
+        </li>
+        <li>
           <strong className="text-slate-900">সাম্প্রতিক লেনদেনের চিত্র:</strong>{' '}
           <span className="font-mono-num">{report.recentRangeNote}</span>
         </li>

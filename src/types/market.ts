@@ -1,6 +1,7 @@
 export type Exchange = 'DSE' | 'CSE';
 export type ActionType = 'BUY' | 'HOLD' | 'SELL' | 'SIDEWAYS';
 export type TerminalTimeframe = '1m' | '1D' | '1W';
+export type PivotStatus = 'above_pivot' | 'below_pivot';
 
 export interface OhlcvPoint {
   date: string;
@@ -22,6 +23,8 @@ export interface SupportResistance {
   s2: number;
   r1: number;
   r2: number;
+  pivot_point?: number;
+  pivot_status?: PivotStatus;
 }
 
 export interface TechnicalIndicators {
@@ -61,6 +64,8 @@ export interface StockAnalysis {
   rsi: number;
   target_price: number;
   stop_loss: number;
+  pivot_point?: number;
+  pivot_status?: PivotStatus;
   support_resistance: SupportResistance;
   bull_votes: number;
   bear_votes: number;

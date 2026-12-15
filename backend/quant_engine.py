@@ -268,6 +268,17 @@ def evaluate_20_indicator_consensus(
         and abs(roc5) < 0.75
     )
 
+    # Latest session Classical Pivot Point: P = (High + Low + Close) / 3
+    latest_close = float(closes[-1])
+    raw_high = float(highs[-1]) if highs else latest_close
+    raw_low = float(lows[-1]) if lows else latest_close
+    latest_high = raw_high if math.isfinite(raw_high) and raw_high > 0 else latest_close
+    latest_low = raw_low if math.isfinite(raw_low) and raw_low > 0 else latest_close
+    latest_high = max(latest_high, latest_close)
+    latest_low = min(latest_low, latest_close)
+    pivot_point = round((latest_high + latest_low + latest_close) / 3.0, 2)
+    pivot_status = "above_pivot" if round(price, 2) >= pivot_point else "below_pivot"
+
     # Support & resistance levels (single source of truth for both cards & report)
     s1 = round(min(min20, price * 0.96), 2)
     if s1 >= price:
@@ -343,7 +354,16 @@ def evaluate_20_indicator_consensus(
         "is_sideways": is_sideways,
         "target_price": r1,
         "stop_loss": s1,
-        "support_resistance": {"s1": s1, "s2": s2, "r1": r1, "r2": r2},
+        "pivot_point": pivot_point,
+        "pivot_status": pivot_status,
+        "support_resistance": {
+            "s1": s1,
+            "s2": s2,
+            "r1": r1,
+            "r2": r2,
+            "pivot_point": pivot_point,
+            "pivot_status": pivot_status,
+        },
         "indicators": {
             "sma5": round(sma5, 2),
             "sma10": round(sma10, 2),
@@ -435,6 +455,8 @@ def analyze_ohlcv_dataframe(
         "rsi": consensus["indicators"]["rsi14"],
         "target_price": consensus["target_price"],
         "stop_loss": consensus["stop_loss"],
+        "pivot_point": consensus["pivot_point"],
+        "pivot_status": consensus["pivot_status"],
         "support_resistance": consensus["support_resistance"],
         "bull_votes": consensus["bull_votes"],
         "bear_votes": consensus["bear_votes"],

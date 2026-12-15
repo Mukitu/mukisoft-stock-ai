@@ -32,6 +32,7 @@ import { QuotaExceededError } from '../services/quotaService';
 import { getBDMarketSession } from '../utils/bdMarketSession';
 import {
   formatStrongBuyConsensusLine,
+  resolvePivotMetrics,
   synchronizeAnalysisWithDailyPick,
   toBanglaDigits,
 } from '../utils/quantConsensus';
@@ -60,6 +61,15 @@ function StockReportBody({
   signalColorClass: string;
   forceExpandVotes?: boolean;
 }) {
+  const pivotMetrics = resolvePivotMetrics(
+    analysis.chart_history,
+    analysis.current_price,
+    analysis.pivot_point ?? analysis.support_resistance.pivot_point,
+    analysis.pivot_status ?? analysis.support_resistance.pivot_status
+  );
+  const pivotPoint = pivotMetrics.pivot_point;
+  const isAbovePivot = pivotMetrics.pivot_status === 'above_pivot';
+
   return (
     <>
       {/* 4 Synchronized Metric KPI Cards */}
@@ -116,6 +126,42 @@ function StockReportBody({
           <div className="text-xs text-slate-500 mt-2 font-mono-num">
             S2: ৳ {analysis.support_resistance.s2.toFixed(2)}
           </div>
+        </div>
+      </div>
+
+      {/* Key Levels Summary Bar with Classical Pivot Point (P) Indicator Badge */}
+      <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-700">মূল গাণিতিক লেভেল:</span>
+          <span className="inline-flex items-center px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50 text-blue-900 text-xs font-semibold font-mono-num">
+            পিভট পয়েন্ট (P): ৳{pivotPoint.toFixed(2)}
+          </span>
+          <span
+            className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+              isAbovePivot
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : 'border-rose-200 bg-rose-50 text-rose-700'
+            }`}
+          >
+            {isAbovePivot ? 'দর পিভটের উপরে ▲' : 'দর পিভটের নিচে ▼'}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs font-mono-num text-slate-600">
+          <span>
+            S2: <strong className="text-rose-700">৳{analysis.support_resistance.s2.toFixed(2)}</strong>
+          </span>
+          <span>
+            S1: <strong className="text-rose-700">৳{analysis.support_resistance.s1.toFixed(2)}</strong>
+          </span>
+          <span>
+            P: <strong className="text-blue-700">৳{pivotPoint.toFixed(2)}</strong>
+          </span>
+          <span>
+            R1: <strong className="text-emerald-700">৳{analysis.support_resistance.r1.toFixed(2)}</strong>
+          </span>
+          <span>
+            R2: <strong className="text-emerald-700">৳{analysis.support_resistance.r2.toFixed(2)}</strong>
+          </span>
         </div>
       </div>
 

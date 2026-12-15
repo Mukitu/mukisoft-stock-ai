@@ -3,6 +3,7 @@ import type {
   Exchange,
   IndicatorVote,
   OhlcvPoint,
+  PivotStatus,
   StockAnalysis,
   SupportResistance,
   TechnicalIndicators,
@@ -30,9 +31,45 @@ export interface StructuredBanglaReport {
   trendNote: string;
   momentumNote: string;
   supportResistanceNote: string;
+  pivotPoint: number;
+  pivotStatus: PivotStatus;
+  pivotNote: string;
   recentRangeNote: string;
   actionNote: string;
   extraObservation: string | null;
+}
+
+export function resolvePivotMetrics(
+  history: OhlcvPoint[],
+  currentPrice: number,
+  rawPivot?: number,
+  rawStatus?: PivotStatus,
+  recomputeStatusFromPrice = false
+): { pivot_point: number; pivot_status: PivotStatus } {
+  const roundedPrice = Number(currentPrice.toFixed(2));
+  let pivotPoint: number;
+  if (typeof rawPivot === 'number' && Number.isFinite(rawPivot) && rawPivot > 0) {
+    pivotPoint = Number(rawPivot.toFixed(2));
+  } else {
+    const latest = history.length > 0 ? history[history.length - 1] : undefined;
+    if (latest && latest.close > 0) {
+      const closeVal = Number(latest.close);
+      const highVal = Math.max(Number(latest.high || closeVal), closeVal);
+      const lowVal = Math.min(Number(latest.low || closeVal), closeVal);
+      pivotPoint = Number(((highVal + lowVal + closeVal) / 3).toFixed(2));
+    } else {
+      pivotPoint = roundedPrice;
+    }
+  }
+
+  const pivotStatus: PivotStatus =
+    !recomputeStatusFromPrice && (rawStatus === 'above_pivot' || rawStatus === 'below_pivot')
+      ? rawStatus
+      : roundedPrice >= pivotPoint
+        ? 'above_pivot'
+        : 'below_pivot';
+
+  return { pivot_point: pivotPoint, pivot_status: pivotStatus };
 }
 
 export interface ChartIndicatorSeries {
@@ -228,6 +265,13 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
             ? 'Bearish Momentum'
             : 'Neutral Momentum';
 
+    const pivotMetrics = resolvePivotMetrics(
+      history,
+      price,
+      raw.pivot_point ?? raw.support_resistance.pivot_point,
+      raw.pivot_status ?? raw.support_resistance.pivot_status
+    );
+
     return {
       symbol,
       exchange,
@@ -242,7 +286,13 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
       rsi: Number((raw.rsi ?? raw.indicators.rsi14).toFixed(2)),
       target_price: Number((raw.target_price ?? raw.support_resistance.r1).toFixed(2)),
       stop_loss: Number((raw.stop_loss ?? raw.support_resistance.s1).toFixed(2)),
-      support_resistance: raw.support_resistance,
+      pivot_point: pivotMetrics.pivot_point,
+      pivot_status: pivotMetrics.pivot_status,
+      support_resistance: {
+        ...raw.support_resistance,
+        pivot_point: pivotMetrics.pivot_point,
+        pivot_status: pivotMetrics.pivot_status,
+      },
       bull_votes: bullVotes,
       bear_votes: raw.bear_votes ?? 20 - bullVotes,
       total_votes: raw.total_votes ?? 20,
@@ -364,7 +414,20 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
 
   const targetPrice = Number((raw.target_price && raw.target_price > effectivePrice ? raw.target_price : r1).toFixed(2));
   const stopLoss = Number((raw.stop_loss && raw.stop_loss < effectivePrice ? raw.stop_loss : s1).toFixed(2));
-  const supportResistance: SupportResistance = { s1: stopLoss, s2, r1: targetPrice, r2 };
+  const pivotMetrics = resolvePivotMetrics(
+    history,
+    effectivePrice,
+    raw.pivot_point ?? raw.support_resistance?.pivot_point,
+    raw.pivot_status ?? raw.support_resistance?.pivot_status
+  );
+  const supportResistance: SupportResistance = {
+    s1: stopLoss,
+    s2,
+    r1: targetPrice,
+    r2,
+    pivot_point: pivotMetrics.pivot_point,
+    pivot_status: pivotMetrics.pivot_status,
+  };
 
   const indicators: TechnicalIndicators = {
     sma5: Number(sma5.toFixed(2)),
@@ -409,6 +472,8 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
     rsi: indicators.rsi14,
     target_price: targetPrice,
     stop_loss: stopLoss,
+    pivot_point: pivotMetrics.pivot_point,
+    pivot_status: pivotMetrics.pivot_status,
     support_resistance: supportResistance,
     bull_votes: bullVotes,
     bear_votes: bearVotes,
@@ -432,6 +497,18 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
 export function buildStructuredBanglaReport(analysis: StockAnalysis): StructuredBanglaReport {
   const { symbol, exchange, current_price: price, bull_votes: bullCount, bear_votes: bearCount, confidence } = analysis;
   const { s1, s2, r1, r2 } = analysis.support_resistance;
+  const pivotMetrics = resolvePivotMetrics(
+    analysis.chart_history,
+    price,
+    analysis.pivot_point ?? analysis.support_resistance.pivot_point,
+    analysis.pivot_status ?? analysis.support_resistance.pivot_status
+  );
+  const pivotPoint = pivotMetrics.pivot_point;
+  const pivotStatus = pivotMetrics.pivot_status;
+  const pivotPositionLabel =
+    pivotStatus === 'above_pivot'
+      ? `বর্তমান বাজার দর (৳${price.toFixed(2)}) পিভট লেভেলের উপরে অবস্থান করছে`
+      : `বর্তমান বাজার দর (৳${price.toFixed(2)}) পিভট লেভেলের নিচে অবস্থান করছে`;
   const { sma20, rsi14, channel_range_pct: rangePct } = analysis.indicators;
 
   const gainPct = price > 0 ? (((r1 - price) / price) * 100).toFixed(1) : '0.0';
@@ -499,6 +576,9 @@ export function buildStructuredBanglaReport(analysis: StockAnalysis): Structured
     trendNote,
     momentumNote,
     supportResistanceNote: `গাণিতিক সাপোর্ট-১: ৳${s1.toFixed(2)} (সাপোর্ট-২: ৳${s2.toFixed(2)}) · রেজিস্ট্যান্স-১: ৳${r1.toFixed(2)} (রেজিস্ট্যান্স-২: ৳${r2.toFixed(2)})।`,
+    pivotPoint,
+    pivotStatus,
+    pivotNote: `পিভট পয়েন্ট (P): ৳${pivotPoint.toFixed(2)} — ${pivotPositionLabel}।`,
     recentRangeNote: `বর্তমান বাজার দর ৳${price.toFixed(2)} (পূর্ববর্তী ক্লোজ ৳${prevOpen.toFixed(2)}, সাম্প্রতিক ৫-সেশন সীমা ৳${recentLow.toFixed(2)} – ৳${recentHigh.toFixed(2)})।`,
     actionNote: `${actionNote} টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1): ৳${s1.toFixed(2)} (কেবল শিক্ষামূলক ও রিসার্চ রেফারেন্স; বিনিয়োগ পরামর্শ নয়)।`,
     extraObservation: isGeneric ? null : rawExtra,
@@ -636,6 +716,14 @@ export function synchronizeAnalysisWithDailyPick(
     `RSI(14) মান ${rsi.toFixed(1)}, ভলিউম রেশিও ${volRatio.toFixed(2)}x; ${trendNote} এবং ${momentumNote}। ` +
     `মডেল রেফারেন্স রেজিস্ট্যান্স (R1) ৳${targetPrice.toFixed(2)} এবং টেকনিক্যাল সাপোর্ট / ঝুঁকি সীমা (S1) ৳${stopLoss.toFixed(2)}—যা কেবল শিক্ষামূলক ও রিসার্চ রেফারেন্স।`;
 
+  const syncedPivotMetrics = resolvePivotMetrics(
+    analysis.chart_history,
+    price,
+    analysis.pivot_point ?? analysis.support_resistance.pivot_point,
+    analysis.pivot_status ?? analysis.support_resistance.pivot_status,
+    true
+  );
+
   return {
     ...analysis,
     current_price: price,
@@ -649,10 +737,14 @@ export function synchronizeAnalysisWithDailyPick(
     rsi,
     target_price: targetPrice,
     stop_loss: stopLoss,
+    pivot_point: syncedPivotMetrics.pivot_point,
+    pivot_status: syncedPivotMetrics.pivot_status,
     support_resistance: {
       ...analysis.support_resistance,
       s1: stopLoss,
       r1: targetPrice,
+      pivot_point: syncedPivotMetrics.pivot_point,
+      pivot_status: syncedPivotMetrics.pivot_status,
     },
     bull_votes: finalBull,
     bear_votes: finalBear,

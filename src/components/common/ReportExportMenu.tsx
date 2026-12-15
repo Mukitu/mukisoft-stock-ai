@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Download, FileText, ImageDown, Loader2 } from 'lucide-react';
 import type { ReportExportFormat } from '../../utils/reportExport';
 
@@ -12,8 +12,47 @@ interface ReportExportMenuProps {
  */
 export function ReportExportMenu({ exportingFormat, onExport }: ReportExportMenuProps) {
   const [open, setOpen] = useState(false);
+  const [viewportOffsetX, setViewportOffsetX] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const isBusy = exportingFormat !== null;
+
+  const updateMenuPosition = useCallback(() => {
+    const menuEl = menuRef.current;
+    const containerEl = containerRef.current;
+    if (!menuEl || !containerEl) return;
+
+    const viewportWidth = window.innerWidth;
+    const safePadding = 16;
+    const menuWidth = menuEl.offsetWidth;
+    const isDesktop = viewportWidth >= 640;
+    const containerRect = containerEl.getBoundingClientRect();
+
+    // Base natural horizontal edges before any translation (matches left-0 on <sm, sm:right-0 on >=sm)
+    const naturalLeft = isDesktop ? containerRect.right - menuWidth : containerRect.left;
+    const naturalRight = naturalLeft + menuWidth;
+
+    let nextOffset = 0;
+    if (naturalRight > viewportWidth - safePadding) {
+      nextOffset = viewportWidth - safePadding - naturalRight;
+    }
+    if (naturalLeft + nextOffset < safePadding) {
+      nextOffset = safePadding - naturalLeft;
+    }
+    setViewportOffsetX(Math.round(nextOffset));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open || isBusy) {
+      setViewportOffsetX(0);
+      return;
+    }
+    updateMenuPosition();
+    window.addEventListener('resize', updateMenuPosition);
+    return () => {
+      window.removeEventListener('resize', updateMenuPosition);
+    };
+  }, [open, isBusy, updateMenuPosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -71,9 +110,11 @@ export function ReportExportMenu({ exportingFormat, onExport }: ReportExportMenu
 
       {open && !isBusy && (
         <div
+          ref={menuRef}
           role="menu"
           aria-label="Save Report Options"
-          className="absolute right-0 mt-1.5 w-60 rounded-xl border border-slate-200 bg-white shadow-lg py-1.5 z-30"
+          style={viewportOffsetX !== 0 ? { transform: `translateX(${viewportOffsetX}px)` } : undefined}
+          className="absolute left-0 right-auto sm:left-auto sm:right-0 mt-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white shadow-lg py-1.5 z-30"
         >
           <button
             type="button"

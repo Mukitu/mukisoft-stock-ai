@@ -15,24 +15,40 @@ concurrency:
 jobs:
   keep-alive:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
+      - name: Ping Render /health
+        run: |
+          echo "Pinging /health at $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          STATUS=0
+          HTTP_CODE=$(curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors --connect-timeout 20 --max-time 90 \
+            -o /tmp/health.json -w "%{http_code}" \
+            "https://mukisoft-stock-ai.onrender.com/health") || STATUS=$?
+          echo "HTTP Status: ${HTTP_CODE:-unknown}"
+          head -c 300 /tmp/health.json 2>/dev/null || true
+          echo ""
+          exit "${STATUS}"
+
       - name: Ping Render /api/market-live
         run: |
           echo "Pinging /api/market-live at $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-          HTTP_CODE=$(curl -sS -o /tmp/market_live.json -w "%{http_code}" --max-time 25 --retry 2 --retry-delay 3 \
-            "https://mukisoft-stock-ai.onrender.com/api/market-live")
-          echo "HTTP Status: ${HTTP_CODE}"
-          head -c 300 /tmp/market_live.json || true
+          STATUS=0
+          HTTP_CODE=$(curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors --connect-timeout 20 --max-time 90 \
+            -o /tmp/market_live.json -w "%{http_code}" \
+            "https://mukisoft-stock-ai.onrender.com/api/market-live") || STATUS=$?
+          echo "HTTP Status: ${HTTP_CODE:-unknown}"
+          head -c 300 /tmp/market_live.json 2>/dev/null || true
           echo ""
-          test "${HTTP_CODE}" -eq 200
+          exit "${STATUS}"
 
       - name: Ping Render /api/top-picks
         run: |
           echo "Pinging /api/top-picks at $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-          HTTP_CODE=$(curl -sS -o /tmp/top_picks.json -w "%{http_code}" --max-time 35 --retry 1 --retry-delay 3 \
-            "https://mukisoft-stock-ai.onrender.com/api/top-picks")
-          echo "HTTP Status: ${HTTP_CODE}"
-          head -c 300 /tmp/top_picks.json || true
+          STATUS=0
+          HTTP_CODE=$(curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors --connect-timeout 20 --max-time 90 \
+            -o /tmp/top_picks.json -w "%{http_code}" \
+            "https://mukisoft-stock-ai.onrender.com/api/top-picks") || STATUS=$?
+          echo "HTTP Status: ${HTTP_CODE:-unknown}"
+          head -c 300 /tmp/top_picks.json 2>/dev/null || true
           echo ""
-          test "${HTTP_CODE}" -eq 200
+          exit "${STATUS}"
