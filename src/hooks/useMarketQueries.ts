@@ -14,13 +14,73 @@ import {
   fetchTopPicks,
   getEdgeCachedStockAnalysis,
   getEdgeCachedStockAnalysisSync,
+  getFastEdgeStockAnalysis,
+  getLockedSessionAnalysis,
+  getLockedSessionAnalysisSync,
+  purgeStaleClosedMarketCache,
   readCachedMarketLive,
   readCachedTopPicks,
   shouldAdoptLiveTopPicks,
 } from '../services/apiClient';
-import { getBDMarketSession, getLockedTradingDateBst } from '../utils/bdMarketSession';
+import {
+  getBDMarketSession,
+  getLockedTradingDateBst,
+  isClosedMarketLockWindow,
+} from '../utils/bdMarketSession';
 import { QuotaExceededError } from '../services/quotaService';
 import { useAuth } from '../context/AuthContext';
+
+interface BstSessionClockState {
+  isLive: boolean;
+  isClosedLock: boolean;
+  lockedDate: string;
+}
+
+function readBstSessionClock(): BstSessionClockState {
+  const session = getBDMarketSession();
+  return {
+    isLive: session.is_live,
+    isClosedLock: isClosedMarketLockWindow(),
+    lockedDate: getLockedTradingDateBst(),
+  };
+}
+
+function useBstMarketClock(): BstSessionClockState {
+  const [clock, setClock] = useState<BstSessionClockState>(() => readBstSessionClock());
+
+  useEffect(() => {
+    const syncClock = () => {
+      const next = readBstSessionClock();
+      setClock((prev) => {
+        if (
+          prev.isLive === next.isLive &&
+          prev.isClosedLock === next.isClosedLock &&
+          prev.lockedDate === next.lockedDate
+        ) {
+          return prev;
+        }
+        if (next.isLive || next.lockedDate !== prev.lockedDate) {
+          purgeStaleClosedMarketCache();
+        }
+        return next;
+      });
+    };
+
+    const intervalId = window.setInterval(syncClock, 30_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncClock();
+    };
+    window.addEventListener('focus', syncClock);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncClock);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  return clock;
+}
 
 export function useMarketLive() {
   const session = getBDMarketSession();
@@ -113,35 +173,59 @@ export function useTopPicks() {
 export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = true) {
   const { hasFullAccess } = useAuth();
   const cleanSym = symbol.trim().toUpperCase();
+  const sessionState = useBstMarketClock();
+  const sessionScope = sessionState.isLive ? 'live' : sessionState.lockedDate;
+
   const [edgeCachedData, setEdgeCachedData] = useState<StockAnalysis | undefined>(() =>
-    enabled && cleanSym ? getEdgeCachedStockAnalysisSync(cleanSym, exchange) ?? undefined : undefined
+    enabled && cleanSym
+      ? getLockedSessionAnalysisSync(cleanSym, exchange) ??
+        getEdgeCachedStockAnalysisSync(cleanSym, exchange) ??
+        undefined
+      : undefined
   );
 
-  // Instant (0ms) edge hydration from /assets/ml_analysis_cache.json when authorized
+  // Instant (< 15ms) browser session cache + edge snapshot hydration when authorized
   useEffect(() => {
     if (!enabled || !cleanSym) {
       setEdgeCachedData(undefined);
       return;
     }
-    const syncHit = getEdgeCachedStockAnalysisSync(cleanSym, exchange);
+    if (sessionState.isLive) {
+      setEdgeCachedData(undefined);
+      return;
+    }
+    const syncHit =
+      getLockedSessionAnalysisSync(cleanSym, exchange) ??
+      getEdgeCachedStockAnalysisSync(cleanSym, exchange);
     if (syncHit) {
       setEdgeCachedData(syncHit);
       return;
     }
     let active = true;
     setEdgeCachedData(undefined);
-    void getEdgeCachedStockAnalysis(cleanSym, exchange).then((cached) => {
+    void (async () => {
+      const locked = await getLockedSessionAnalysis(cleanSym, exchange);
+      if (active && locked) {
+        setEdgeCachedData(locked);
+        return;
+      }
+      const fast = await getFastEdgeStockAnalysis(cleanSym, exchange);
+      if (active && fast) {
+        setEdgeCachedData(fast.analysis);
+        return;
+      }
+      const cached = await getEdgeCachedStockAnalysis(cleanSym, exchange);
       if (active && cached) {
         setEdgeCachedData(cached);
       }
-    });
+    })();
     return () => {
       active = false;
     };
-  }, [cleanSym, exchange, enabled]);
+  }, [cleanSym, exchange, enabled, sessionState.isLive, sessionState.lockedDate]);
 
   const liveQuery = useQuery({
-    queryKey: ['stock-analysis', exchange, cleanSym, hasFullAccess],
+    queryKey: ['stock-analysis', exchange, cleanSym, hasFullAccess, sessionScope],
     queryFn: () =>
       fetchStockAnalysis(
         cleanSym,
@@ -151,11 +235,15 @@ export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = t
         },
         hasFullAccess
       ),
-    // ALWAYS enabled when symbol provided — the backend pipeline now has 2.5s quota cap
-    // and uses the exact same fast cached pipeline as /api/market-history, so it completes
-    // in 1-2 seconds with zero premature timeout cards
+    placeholderData: () =>
+      !sessionState.isLive
+        ? getLockedSessionAnalysisSync(cleanSym, exchange) ??
+          getEdgeCachedStockAnalysisSync(cleanSym, exchange) ??
+          undefined
+        : undefined,
     enabled: enabled && cleanSym.length > 0,
-    staleTime: 180_000,
+    staleTime: sessionState.isClosedLock ? Infinity : 60_000,
+    refetchInterval: sessionState.isLive ? 60_000 : false,
     retry: (failureCount, error) => {
       if (
         error instanceof QuotaExceededError ||
@@ -181,7 +269,9 @@ export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = t
   return {
     ...liveQuery,
     data: effectiveData,
-    isLiveRefreshing: Boolean(edgeCachedData && !liveQuery.data && liveQuery.isFetching),
+    isLiveRefreshing: Boolean(
+      effectiveData && !liveQuery.data && liveQuery.isFetching
+    ),
   };
 }
 
@@ -192,19 +282,81 @@ export function useMarketTerminalHistory(
   is1mActive = false
 ) {
   const cleanSym = symbol.trim().toUpperCase();
-  const session = getBDMarketSession();
+  const sessionState = useBstMarketClock();
+  const sessionScope = sessionState.isLive ? 'live' : sessionState.lockedDate;
   const queryClient = useQueryClient();
 
-  return useQuery({
-    queryKey: ['market-history', exchange, cleanSym],
-    queryFn: () => fetchMarketTerminalHistory(cleanSym, exchange),
+  const [edgeCachedData, setEdgeCachedData] = useState<StockAnalysis | undefined>(() =>
+    enabled && cleanSym && !sessionState.isLive
+      ? getLockedSessionAnalysisSync(cleanSym, exchange) ??
+        getEdgeCachedStockAnalysisSync(cleanSym, exchange) ??
+        undefined
+      : undefined
+  );
+
+  useEffect(() => {
+    if (!enabled || !cleanSym || sessionState.isLive) {
+      setEdgeCachedData(undefined);
+      return;
+    }
+    const syncHit =
+      getLockedSessionAnalysisSync(cleanSym, exchange) ??
+      getEdgeCachedStockAnalysisSync(cleanSym, exchange);
+    if (syncHit && syncHit.chart_history.length >= 15) {
+      setEdgeCachedData(syncHit);
+      return;
+    }
+    let active = true;
+    setEdgeCachedData(undefined);
+    void (async () => {
+      const locked = await getLockedSessionAnalysis(cleanSym, exchange);
+      if (active && locked && locked.chart_history.length >= 15) {
+        setEdgeCachedData(locked);
+        return;
+      }
+      const fast = await getFastEdgeStockAnalysis(cleanSym, exchange);
+      if (active && fast && fast.analysis.chart_history.length >= 15) {
+        setEdgeCachedData(fast.analysis);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [cleanSym, exchange, enabled, sessionState.isLive, sessionState.lockedDate]);
+
+  const query = useQuery({
+    queryKey: ['market-history', exchange, cleanSym, sessionScope],
+    queryFn: () =>
+      fetchMarketTerminalHistory(cleanSym, exchange, (cached) => {
+        setEdgeCachedData(cached);
+      }),
     placeholderData: () => {
-      const existing = queryClient.getQueryData<StockAnalysis>(['stock-analysis', exchange, cleanSym]);
+      if (!sessionState.isLive) {
+        const syncHit =
+          getLockedSessionAnalysisSync(cleanSym, exchange) ??
+          getEdgeCachedStockAnalysisSync(cleanSym, exchange);
+        if (syncHit && syncHit.chart_history.length >= 15) return syncHit;
+      }
+      const existing =
+        queryClient.getQueryData<StockAnalysis>([
+          'stock-analysis',
+          exchange,
+          cleanSym,
+          true,
+          sessionScope,
+        ]) ??
+        queryClient.getQueryData<StockAnalysis>([
+          'stock-analysis',
+          exchange,
+          cleanSym,
+          false,
+          sessionScope,
+        ]);
       return existing && existing.chart_history.length >= 15 ? existing : undefined;
     },
     enabled: enabled && cleanSym.length > 0,
-    staleTime: session.is_live ? 60_000 : 180_000,
-    refetchInterval: session.is_live && is1mActive ? 60_000 : false,
+    staleTime: sessionState.isClosedLock ? Infinity : 60_000,
+    refetchInterval: sessionState.isLive ? (is1mActive ? 60_000 : 120_000) : false,
     retry: (failureCount, error) => {
       if (error instanceof StockNotFoundError || error instanceof DataUnavailableError) {
         return false;
@@ -213,6 +365,17 @@ export function useMarketTerminalHistory(
     },
     retryDelay: (attemptIndex) => Math.min(5_000, 2_500 + attemptIndex * 1_500),
   });
+
+  const effectiveData =
+    query.error instanceof DataUnavailableError || query.error instanceof StockNotFoundError
+      ? undefined
+      : query.data || edgeCachedData;
+
+  return {
+    ...query,
+    data: effectiveData,
+    isLiveRefreshing: Boolean(effectiveData && !query.data && query.isFetching),
+  };
 }
 
 export function useManualAnalysisMutation() {

@@ -29,7 +29,7 @@ import {
   getEdgeCachedStockAnalysisSync,
 } from '../services/apiClient';
 import { QuotaExceededError } from '../services/quotaService';
-import { getBDMarketSession } from '../utils/bdMarketSession';
+import { getBDMarketSession, isClosedMarketLockWindow } from '../utils/bdMarketSession';
 import {
   formatStrongBuyConsensusLine,
   resolvePivotMetrics,
@@ -1123,6 +1123,11 @@ export function AnalyzerPage() {
               {currentAnalysis.is_stale && (
                 <span className="inline-flex items-center text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
                   সর্বশেষ ক্লোজিং/ক্যাশ ব্যাকআপ
+                </span>
+              )}
+              {!currentAnalysis.is_stale && isClosedMarketLockWindow() && (
+                <span className="inline-flex items-center text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
+                  ক্লোজিং সেশন লকড (সকাল ১০টা BST পর্যন্ত)
                 </span>
               )}
               {isLiveRefreshing && (

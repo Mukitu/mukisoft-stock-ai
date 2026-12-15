@@ -10,6 +10,7 @@ import {
   getBDMarketSession,
   getBstCycleStamp,
   getLockedTradingDateBst,
+  isClosedMarketLockWindow,
 } from '../utils/bdMarketSession';
 import {
   MIN_STRONG_BUY_VOTES,
@@ -245,6 +246,319 @@ interface MlAnalysisEdgeCache {
 let _marketSnapshotPromise: Promise<MarketEdgeSnapshot | null> | null = null;
 let _mlCachePromise: Promise<MlAnalysisEdgeCache | null> | null = null;
 let _mlCacheData: MlAnalysisEdgeCache | null = null;
+let _top80CachePromise: Promise<MlAnalysisEdgeCache | null> | null = null;
+let _top80CacheData: MlAnalysisEdgeCache | null = null;
+
+const CLOSED_ANALYSIS_LS_PREFIX = 'ms_closed_analysis_v1:';
+const CLOSED_ANALYSIS_MAX_LS_ITEMS = 24;
+const CLOSED_ANALYSIS_IDB_NAME = 'mukisoft_stock_ai_cache_v1';
+const CLOSED_ANALYSIS_IDB_STORE = 'closed_market_analyses';
+const _closedSessionMemoryCache = new Map<string, StockAnalysis>();
+
+interface ClosedAnalysisIdbRecord {
+  cacheKey: string;
+  sessionDate: string;
+  savedAt: number;
+  analysis: StockAnalysis;
+}
+
+function buildClosedAnalysisKey(symbol: string, exchange: Exchange, sessionDate: string): string {
+  return `${exchange}:${symbol.trim().toUpperCase()}:${sessionDate}`;
+}
+
+function openClosedAnalysisDb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    try {
+      const req = window.indexedDB.open(CLOSED_ANALYSIS_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(CLOSED_ANALYSIS_IDB_STORE)) {
+          db.createObjectStore(CLOSED_ANALYSIS_IDB_STORE, { keyPath: 'cacheKey' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbGetClosedAnalysis(cacheKey: string): Promise<ClosedAnalysisIdbRecord | null> {
+  const db = await openClosedAnalysisDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(CLOSED_ANALYSIS_IDB_STORE, 'readonly');
+      const req = tx.objectStore(CLOSED_ANALYSIS_IDB_STORE).get(cacheKey);
+      req.onsuccess = () => resolve((req.result as ClosedAnalysisIdbRecord | undefined) ?? null);
+      req.onerror = () => resolve(null);
+      tx.oncomplete = () => db.close();
+      tx.onabort = () => db.close();
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+}
+
+async function idbPutClosedAnalysis(record: ClosedAnalysisIdbRecord): Promise<void> {
+  const db = await openClosedAnalysisDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(CLOSED_ANALYSIS_IDB_STORE, 'readwrite');
+      tx.objectStore(CLOSED_ANALYSIS_IDB_STORE).put(record);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+async function idbPruneClosedAnalyses(activeSessionDate: string, clearAll: boolean): Promise<void> {
+  const db = await openClosedAnalysisDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(CLOSED_ANALYSIS_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(CLOSED_ANALYSIS_IDB_STORE);
+      if (clearAll) {
+        store.clear();
+      } else {
+        const cursorReq = store.openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor) return;
+          const rec = cursor.value as Partial<ClosedAnalysisIdbRecord> | undefined;
+          if (!rec?.sessionDate || rec.sessionDate !== activeSessionDate) {
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+      }
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+export function purgeStaleClosedMarketCache(): void {
+  const lockedDate = getLockedTradingDateBst();
+  const clearAll = getBDMarketSession().is_live;
+
+  if (clearAll) {
+    _closedSessionMemoryCache.clear();
+  } else {
+    for (const k of Array.from(_closedSessionMemoryCache.keys())) {
+      if (!k.endsWith(`:${lockedDate}`)) {
+        _closedSessionMemoryCache.delete(k);
+      }
+    }
+  }
+
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const toRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const lsKey = window.localStorage.key(i);
+        if (!lsKey || !lsKey.startsWith(CLOSED_ANALYSIS_LS_PREFIX)) continue;
+        if (clearAll || !lsKey.endsWith(`:${lockedDate}`)) {
+          toRemove.push(lsKey);
+        }
+      }
+      toRemove.forEach((k) => window.localStorage.removeItem(k));
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+
+  void idbPruneClosedAnalyses(lockedDate, clearAll);
+}
+
+function writeClosedAnalysisToLocalStorage(
+  cacheKey: string,
+  sessionDate: string,
+  analysis: StockAnalysis
+): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const lsKey = `${CLOSED_ANALYSIS_LS_PREFIX}${cacheKey}`;
+  const serialized = JSON.stringify({
+    sessionDate,
+    savedAt: Date.now(),
+    analysis,
+  });
+
+  const evictOldest = (countToEvict: number) => {
+    const entries: { key: string; savedAt: number }[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith(CLOSED_ANALYSIS_LS_PREFIX)) continue;
+      let savedAt = 0;
+      try {
+        const parsed = JSON.parse(window.localStorage.getItem(k) || '{}') as { savedAt?: number };
+        savedAt = Number(parsed?.savedAt || 0);
+      } catch {
+        savedAt = 0;
+      }
+      entries.push({ key: k, savedAt });
+    }
+    entries.sort((a, b) => a.savedAt - b.savedAt);
+    entries.slice(0, countToEvict).forEach((e) => window.localStorage.removeItem(e.key));
+  };
+
+  try {
+    // Keep localStorage bounded by LRU cap while IndexedDB holds unlimited session entries
+    const existingKeys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(CLOSED_ANALYSIS_LS_PREFIX)) existingKeys.push(k);
+    }
+    if (existingKeys.length >= CLOSED_ANALYSIS_MAX_LS_ITEMS && !existingKeys.includes(lsKey)) {
+      evictOldest(existingKeys.length - CLOSED_ANALYSIS_MAX_LS_ITEMS + 1);
+    }
+    window.localStorage.setItem(lsKey, serialized);
+  } catch {
+    try {
+      evictOldest(6);
+      window.localStorage.setItem(lsKey, serialized);
+    } catch {
+      // IndexedDB remains primary if localStorage quota is full
+    }
+  }
+}
+
+export function getLockedSessionAnalysisSync(
+  symbol: string,
+  exchange: Exchange
+): StockAnalysis | null {
+  const cleanSym = symbol.trim().toUpperCase();
+  if (!cleanSym) return null;
+  if (!isClosedMarketLockWindow()) {
+    if (getBDMarketSession().is_live && _closedSessionMemoryCache.size > 0) {
+      purgeStaleClosedMarketCache();
+    }
+    return null;
+  }
+
+  const lockedDate = getLockedTradingDateBst();
+  const cacheKey = buildClosedAnalysisKey(cleanSym, exchange, lockedDate);
+
+  const memHit = _closedSessionMemoryCache.get(cacheKey);
+  if (memHit && memHit.current_price > 0) {
+    return memHit;
+  }
+
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(`${CLOSED_ANALYSIS_LS_PREFIX}${cacheKey}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          sessionDate?: string;
+          analysis?: Partial<StockAnalysis>;
+        } | null;
+        if (
+          parsed &&
+          parsed.sessionDate === lockedDate &&
+          parsed.analysis &&
+          Number(parsed.analysis.current_price || 0) > 0
+        ) {
+          const normalized = normalizeStockAnalysis(parsed.analysis, exchange);
+          _closedSessionMemoryCache.set(cacheKey, normalized);
+          return normalized;
+        }
+      }
+    }
+  } catch {
+    // Ignore localStorage parse errors
+  }
+
+  return null;
+}
+
+export async function getLockedSessionAnalysis(
+  symbol: string,
+  exchange: Exchange
+): Promise<StockAnalysis | null> {
+  const cleanSym = symbol.trim().toUpperCase();
+  if (!cleanSym || !isClosedMarketLockWindow()) {
+    return null;
+  }
+
+  const syncHit = getLockedSessionAnalysisSync(cleanSym, exchange);
+  if (syncHit) return syncHit;
+
+  const lockedDate = getLockedTradingDateBst();
+  const cacheKey = buildClosedAnalysisKey(cleanSym, exchange, lockedDate);
+  const record = await idbGetClosedAnalysis(cacheKey);
+  if (
+    record &&
+    record.sessionDate === lockedDate &&
+    record.analysis &&
+    Number(record.analysis.current_price || 0) > 0
+  ) {
+    const normalized = normalizeStockAnalysis(record.analysis, exchange);
+    _closedSessionMemoryCache.set(cacheKey, normalized);
+    writeClosedAnalysisToLocalStorage(cacheKey, lockedDate, normalized);
+    return normalized;
+  }
+
+  return null;
+}
+
+export function saveLockedSessionAnalysis(
+  symbol: string,
+  exchange: Exchange,
+  analysis: StockAnalysis
+): void {
+  const cleanSym = symbol.trim().toUpperCase();
+  if (
+    !cleanSym ||
+    !isClosedMarketLockWindow() ||
+    analysis.is_stale ||
+    analysis.current_price <= 0 ||
+    analysis.chart_history.length < 2
+  ) {
+    return;
+  }
+
+  const lockedDate = getLockedTradingDateBst();
+  const cacheKey = buildClosedAnalysisKey(cleanSym, exchange, lockedDate);
+  const normalized = normalizeStockAnalysis(analysis, exchange);
+
+  _closedSessionMemoryCache.set(cacheKey, normalized);
+  writeClosedAnalysisToLocalStorage(cacheKey, lockedDate, normalized);
+  void idbPutClosedAnalysis({
+    cacheKey,
+    sessionDate: lockedDate,
+    savedAt: Date.now(),
+    analysis: normalized,
+  });
+}
 
 function formatValidatedIndex(raw: unknown, minVal: number, maxVal: number): string | null {
   const str = String(raw ?? '').trim();
@@ -307,6 +621,48 @@ export async function loadMarketSnapshot(force = false): Promise<MarketEdgeSnaps
   return promise;
 }
 
+export async function loadPostMarketTop80Cache(force = false): Promise<MlAnalysisEdgeCache | null> {
+  if (!force && _top80CacheData) {
+    return _top80CacheData;
+  }
+  if (!force && _top80CachePromise) {
+    return _top80CachePromise;
+  }
+
+  const promise = (async () => {
+    try {
+      const res = await fetchWithTimeout(
+        `/data/post_market_top80.json?cycle=${encodeURIComponent(getBstCycleStamp())}`,
+        { cache: 'default' },
+        3_500
+      );
+      if (!res.ok) {
+        _top80CachePromise = null;
+        return null;
+      }
+      const json = (await res.json()) as Partial<MlAnalysisEdgeCache> | null;
+      if (!json || typeof json !== 'object' || !json.analyses || typeof json.analyses !== 'object') {
+        _top80CachePromise = null;
+        return null;
+      }
+      const loaded: MlAnalysisEdgeCache = {
+        schema_version: Number(json.schema_version || 1),
+        generated_at_bst: String(json.generated_at_bst || getBDMarketSession().bd_time),
+        trading_date: String(json.trading_date || ''),
+        analyses: json.analyses as Record<string, Record<string, unknown>>,
+      };
+      _top80CacheData = loaded;
+      return loaded;
+    } catch {
+      _top80CachePromise = null;
+      return null;
+    }
+  })();
+
+  _top80CachePromise = promise;
+  return promise;
+}
+
 export async function loadMlAnalysisCache(force = false): Promise<MlAnalysisEdgeCache | null> {
   if (!force && _mlCacheData) {
     return _mlCacheData;
@@ -366,15 +722,47 @@ export function getEdgeCachedStockAnalysisSync(
   exchange: Exchange
 ): StockAnalysis | null {
   const cleanSym = symbol.trim().toUpperCase();
-  if (!cleanSym || !_mlCacheData || !_mlCacheData.analyses) return null;
-  if (!isEdgeCacheFreshForCurrentCycle(_mlCacheData.trading_date)) return null;
+  if (!cleanSym) return null;
 
-  const exact = _mlCacheData.analyses[`${exchange}:${cleanSym}`];
-  const raw = exact || (exchange === 'CSE' ? _mlCacheData.analyses[`DSE:${cleanSym}`] : undefined);
-  if (!raw || typeof raw !== 'object' || !raw.current_price) {
-    return null;
+  const lockedSync = getLockedSessionAnalysisSync(cleanSym, exchange);
+  if (lockedSync) return lockedSync;
+
+  for (const cacheObj of [_top80CacheData, _mlCacheData]) {
+    if (!cacheObj || !cacheObj.analyses) continue;
+    if (!isEdgeCacheFreshForCurrentCycle(cacheObj.trading_date)) continue;
+    const exact = cacheObj.analyses[`${exchange}:${cleanSym}`];
+    const raw = exact || (exchange === 'CSE' ? cacheObj.analyses[`DSE:${cleanSym}`] : undefined);
+    if (raw && typeof raw === 'object' && raw.current_price) {
+      return normalizeStockAnalysis(raw, exchange);
+    }
   }
-  return normalizeStockAnalysis(raw, exchange);
+  return null;
+}
+
+export async function getFastEdgeStockAnalysis(
+  symbol: string,
+  exchange: Exchange
+): Promise<{ analysis: StockAnalysis; isExactCurrentCycle: boolean } | null> {
+  const cleanSym = symbol.trim().toUpperCase();
+  if (!cleanSym) return null;
+
+  const top80 = _top80CacheData || (await loadPostMarketTop80Cache());
+  if (top80 && top80.analyses) {
+    const exact = top80.analyses[`${exchange}:${cleanSym}`];
+    const raw = exact || (exchange === 'CSE' ? top80.analyses[`DSE:${cleanSym}`] : undefined);
+    if (raw && typeof raw === 'object' && raw.current_price) {
+      const isExact = isEdgeCacheFreshForCurrentCycle(top80.trading_date);
+      const normalized = normalizeStockAnalysis(
+        isExact ? raw : { ...raw, is_stale: true },
+        exchange
+      );
+      if (isExact && isClosedMarketLockWindow()) {
+        saveLockedSessionAnalysis(cleanSym, exchange, normalized);
+      }
+      return { analysis: normalized, isExactCurrentCycle: isExact };
+    }
+  }
+  return null;
 }
 
 export async function getEdgeCachedStockAnalysis(
@@ -384,8 +772,13 @@ export async function getEdgeCachedStockAnalysis(
   const cleanSym = symbol.trim().toUpperCase();
   if (!cleanSym) return null;
 
-  const syncHit = getEdgeCachedStockAnalysisSync(cleanSym, exchange);
-  if (syncHit) return syncHit;
+  const lockedHit = await getLockedSessionAnalysis(cleanSym, exchange);
+  if (lockedHit) return lockedHit;
+
+  const fastEdge = await getFastEdgeStockAnalysis(cleanSym, exchange);
+  if (fastEdge && fastEdge.isExactCurrentCycle) {
+    return fastEdge.analysis;
+  }
 
   const cache = await loadMlAnalysisCache();
   if (!cache || !cache.analyses) return null;
@@ -397,12 +790,16 @@ export async function getEdgeCachedStockAnalysis(
     return null;
   }
 
-  return normalizeStockAnalysis(raw, exchange);
+  const normalized = normalizeStockAnalysis(raw, exchange);
+  if (isClosedMarketLockWindow()) {
+    saveLockedSessionAnalysis(cleanSym, exchange, normalized);
+  }
+  return normalized;
 }
 
 /**
- * Last-resort fallback from edge ml_analysis_cache.json used ONLY when the live backend
- * fails, times out, or returns data_unavailable during trading hours.
+ * Last-resort fallback from edge post_market_top80.json or ml_analysis_cache.json used when the
+ * live backend fails, times out, or returns data_unavailable.
  */
 export async function getEdgeCachedStockAnalysisFallback(
   symbol: string,
@@ -410,14 +807,18 @@ export async function getEdgeCachedStockAnalysisFallback(
 ): Promise<StockAnalysis | null> {
   const cleanSym = symbol.trim().toUpperCase();
   if (!cleanSym) return null;
-  const cache = _mlCacheData || (await loadMlAnalysisCache());
-  if (!cache || !cache.analyses) return null;
-  const exact = cache.analyses[`${exchange}:${cleanSym}`];
-  const raw = exact || (exchange === 'CSE' ? cache.analyses[`DSE:${cleanSym}`] : undefined);
-  if (!raw || typeof raw !== 'object' || !raw.current_price) {
-    return null;
+  for (const cache of [
+    _top80CacheData || (await loadPostMarketTop80Cache()),
+    _mlCacheData || (await loadMlAnalysisCache()),
+  ]) {
+    if (!cache || !cache.analyses) continue;
+    const exact = cache.analyses[`${exchange}:${cleanSym}`];
+    const raw = exact || (exchange === 'CSE' ? cache.analyses[`DSE:${cleanSym}`] : undefined);
+    if (raw && typeof raw === 'object' && raw.current_price) {
+      return normalizeStockAnalysis({ ...raw, is_stale: true }, exchange);
+    }
   }
-  return normalizeStockAnalysis({ ...raw, is_stale: true }, exchange);
+  return null;
 }
 
 async function loadLockedDailySnapshot(): Promise<{
@@ -850,12 +1251,31 @@ export async function fetchStockAnalysis(
     throw new StockNotFoundError('অনুগ্রহ করে একটি বৈধ কোম্পানির কোড নির্বাচন করুন।', 422);
   }
 
+  const isClosedLock = isClosedMarketLockWindow();
+  if (isClosedLock) {
+    const lockedCached = await getLockedSessionAnalysis(cleanSym, exchange);
+    if (lockedCached && !lockedCached.is_stale && lockedCached.chart_history.length >= 2) {
+      if (onEdgeCache) onEdgeCache(lockedCached);
+      return lockedCached;
+    }
+
+    const fastEdge = await getFastEdgeStockAnalysis(cleanSym, exchange);
+    if (fastEdge) {
+      if (onEdgeCache) onEdgeCache(fastEdge.analysis);
+      if (fastEdge.isExactCurrentCycle) {
+        return fastEdge.analysis;
+      }
+    }
+  } else if (getBDMarketSession().is_live) {
+    purgeStaleClosedMarketCache();
+  }
+
   const syncCached = getEdgeCachedStockAnalysisSync(cleanSym, exchange);
   if (syncCached && onEdgeCache) {
     onEdgeCache(syncCached);
   }
 
-  // STEP 2: Check /assets/ml_analysis_cache.json (0ms edge render) while /api/analyze responds in background
+  // Non-blocking edge cache hydration from post_market_top80.json / ml_analysis_cache.json while Render responds
   const edgeCachePromise = syncCached
     ? Promise.resolve(syncCached)
     : getEdgeCachedStockAnalysis(cleanSym, exchange).then((cached) => {
@@ -895,7 +1315,7 @@ export async function fetchStockAnalysis(
   const data = await res.json().catch(() => null);
   if (res.status === 429) {
     if (hasFullAccess) {
-      return fetchMarketTerminalHistory(cleanSym, exchange);
+      return fetchMarketTerminalHistory(cleanSym, exchange, onEdgeCache);
     }
     handleQuotaExceededResponse(data);
   }
@@ -949,7 +1369,11 @@ export async function fetchStockAnalysis(
   }
 
   syncQuotaFromResponsePayload(data);
-  return normalizeStockAnalysis(data, exchange);
+  const normalized = normalizeStockAnalysis(data, exchange);
+  if (isClosedMarketLockWindow()) {
+    saveLockedSessionAnalysis(cleanSym, exchange, normalized);
+  }
+  return normalized;
 }
 
 export const analyzeStock = fetchStockAnalysis;
@@ -958,16 +1382,40 @@ const MIN_TERMINAL_HISTORY_BARS = 15;
 
 /**
  * Fetches full multi-month/1-year historical OHLCV + indicator metrics for the
- * /market candlestick terminal from the quota-free `/api/market-history` endpoint.
+ * /market candlestick terminal from the closed-market session cache or `/api/market-history`.
  * Never consumes the user's 2-free-analysis quota and never falls back to 2-bar stubs.
  */
 export async function fetchMarketTerminalHistory(
   symbol: string,
-  exchange: Exchange
+  exchange: Exchange,
+  onEdgeCache?: (cached: StockAnalysis) => void
 ): Promise<StockAnalysis> {
   const cleanSym = symbol.trim().toUpperCase();
   if (!cleanSym) {
     throw new StockNotFoundError('অনুগ্রহ করে একটি বৈধ কোম্পানির কোড নির্বাচন করুন।', 422);
+  }
+
+  const isClosedLock = isClosedMarketLockWindow();
+  if (isClosedLock) {
+    const lockedCached = await getLockedSessionAnalysis(cleanSym, exchange);
+    if (
+      lockedCached &&
+      !lockedCached.is_stale &&
+      lockedCached.chart_history.length >= MIN_TERMINAL_HISTORY_BARS
+    ) {
+      if (onEdgeCache) onEdgeCache(lockedCached);
+      return lockedCached;
+    }
+
+    const fastEdge = await getFastEdgeStockAnalysis(cleanSym, exchange);
+    if (fastEdge && fastEdge.analysis.chart_history.length >= MIN_TERMINAL_HISTORY_BARS) {
+      if (onEdgeCache) onEdgeCache(fastEdge.analysis);
+      if (fastEdge.isExactCurrentCycle) {
+        return fastEdge.analysis;
+      }
+    }
+  } else if (getBDMarketSession().is_live) {
+    purgeStaleClosedMarketCache();
   }
 
   const apiPath = `/api/market-history?symbol=${encodeURIComponent(cleanSym)}&exchange=${encodeURIComponent(exchange)}`;
@@ -1014,7 +1462,11 @@ export async function fetchMarketTerminalHistory(
     );
   }
 
-  return normalizeStockAnalysis(data, exchange);
+  const normalized = normalizeStockAnalysis(data, exchange);
+  if (isClosedMarketLockWindow()) {
+    saveLockedSessionAnalysis(cleanSym, exchange, normalized);
+  }
+  return normalized;
 }
 
 export async function analyzeManualStock(payload: ManualStockPayload): Promise<StockAnalysis> {

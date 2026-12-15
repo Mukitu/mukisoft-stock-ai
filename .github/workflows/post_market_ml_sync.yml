@@ -2,7 +2,7 @@ name: Post-Market ML Analysis & Edge Snapshot Sync
 
 on:
   schedule:
-    - cron: '40 8 * * 0,1,2,3,4' # 08:40 UTC = 2:40 PM BST (Sun–Thu after 10:00 AM–2:20 PM regular & 2:20–2:30 PM post-closing close)
+    - cron: '45 8 * * 0,1,2,3,4' # 08:45 UTC = 2:45 PM BST (Sun–Thu post-market Top-80 + edge snapshot sync)
   workflow_dispatch:
 
 permissions:
@@ -38,13 +38,15 @@ jobs:
       - name: Run 17-feature XGBoost + 20-indicator Post-Market Sync
         env:
           BDSHARE_SOURCE: new
-        run: python3 scripts/generate_daily_picks.py
+        run: |
+          python3 scripts/generate_daily_picks.py
+          python3 scripts/sync_post_market_ml.py
 
       - name: Commit & push updated edge JSON snapshots to main
         run: |
           git config user.name "MukiSoft AI Bot"
           git config user.email "bot@mukisoft.tech"
-          git add public/assets/market_snapshot.json public/assets/ml_analysis_cache.json public/assets/daily_picks.json
+          git add public/assets/market_snapshot.json public/assets/ml_analysis_cache.json public/assets/daily_picks.json public/data/post_market_top80.json
           if git diff --cached --quiet; then
             echo "No snapshot changes to commit."
           else

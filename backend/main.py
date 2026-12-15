@@ -58,6 +58,7 @@ if __package__:
     from .market_schedule import (
         MARKET_OPEN_HOUR,
         MARKET_OPEN_MINUTE,
+        MARKET_OPEN_MINUTES,
         MARKET_UTC_OFFSET_ISO,
         POST_CLOSE_MINUTES,
         POST_MARKET_READY_HOUR,
@@ -93,6 +94,7 @@ else:
     from market_schedule import (
         MARKET_OPEN_HOUR,
         MARKET_OPEN_MINUTE,
+        MARKET_OPEN_MINUTES,
         MARKET_UTC_OFFSET_ISO,
         POST_CLOSE_MINUTES,
         POST_MARKET_READY_HOUR,
@@ -131,6 +133,7 @@ SYMBOL_CACHE_DIR = BASE_DIR / "symbol_ohlcv_cache"
 WARM_BOARD_CACHE_FILE = BASE_DIR / "warm_board_cache.json"
 LEGACY_SYMBOL_LOOKUP_CACHE_FILE = BASE_DIR / "symbol_lookup_cache.json"
 MARKET_LIVE_CACHE_FILE = BASE_DIR / "market_live_cache.json"
+SESSION_LOCKED_CACHE_FILE = BASE_DIR / "data" / "session_locked_cache.json"
 AI_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "https://daxrtwrcefiydkskofsx.supabase.co").strip().rstrip("/")
 SUPABASE_ANON_KEY = os.getenv(
@@ -240,6 +243,127 @@ _WARM_SYMBOL_LOOKUP: dict[str, dict[str, dict[str, Any]]] = {"DSE": {}, "CSE": {
 _WARM_LOOKUP_UPDATED_TS: float = 0.0
 _INTRADAY_TICKS_LOCK = threading.Lock()
 _INTRADAY_TICKS: dict[tuple[str, str], dict[str, Any]] = {}
+_SESSION_LOCKED_CACHE_LOCK = threading.Lock()
+_SESSION_LOCKED_CACHE_LOADED = False
+_SESSION_LOCKED_CACHE: dict[str, Any] = {"schema_version": 1, "session_date": "", "entries": {}}
+
+
+def _is_closed_market_lock_window(session: dict[str, Any] | None = None) -> bool:
+    """True from 2:40 PM BST to next trading day 10:00 AM BST, plus Fri/Sat weekends."""
+    active_session = session or get_bd_market_session()
+    return (
+        not bool(active_session.get("is_live"))
+        and str(active_session.get("session_phase") or "") != "POST_MARKET_BUFFER"
+    )
+
+
+def _is_live_market_unlock_window(now_bst: dt.datetime | None = None) -> bool:
+    """True on trading days from 10:00 AM BST until 2:40 PM BST when session cache must unlock."""
+    current = now_bst or get_bst_now()
+    minutes = current.hour * 60 + current.minute
+    return current.weekday() in TRADING_WEEKDAYS_PY and (
+        MARKET_OPEN_MINUTES <= minutes < POST_MARKET_READY_MINUTES
+    )
+
+
+def _write_session_locked_cache_unlocked() -> None:
+    try:
+        SESSION_LOCKED_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(dir=str(SESSION_LOCKED_CACHE_FILE.parent), suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
+            json.dump(_SESSION_LOCKED_CACHE, tmp_file, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp_path, SESSION_LOCKED_CACHE_FILE)
+    except Exception as exc:
+        logger.warning("Failed persisting session_locked_cache.json: %s", exc)
+
+
+def _ensure_session_locked_cache_loaded_unlocked() -> None:
+    global _SESSION_LOCKED_CACHE_LOADED
+    if _SESSION_LOCKED_CACHE_LOADED:
+        return
+    _SESSION_LOCKED_CACHE_LOADED = True
+    try:
+        if SESSION_LOCKED_CACHE_FILE.exists():
+            raw = json.loads(SESSION_LOCKED_CACHE_FILE.read_text(encoding="utf-8"))
+            if (
+                isinstance(raw, dict)
+                and isinstance(raw.get("entries"), dict)
+                and str(raw.get("session_date") or "").strip()
+            ):
+                _SESSION_LOCKED_CACHE["schema_version"] = int(raw.get("schema_version") or 1)
+                _SESSION_LOCKED_CACHE["session_date"] = str(raw["session_date"])[:10]
+                _SESSION_LOCKED_CACHE["entries"] = dict(raw["entries"])
+    except Exception as exc:
+        logger.warning("Failed loading session_locked_cache.json: %s", exc)
+
+
+def _purge_session_locked_cache_if_needed(now_bst: dt.datetime | None = None) -> int:
+    """
+    Purges yesterday's locked session cache automatically at 10:00 AM BST on trading days
+    (and whenever locked_date rolls over to a new trading date).
+    """
+    current = now_bst or get_bst_now()
+    target_locked_date = get_locked_trading_date(current).isoformat()
+    is_unlock_window = _is_live_market_unlock_window(current)
+    purged = 0
+    with _SESSION_LOCKED_CACHE_LOCK:
+        _ensure_session_locked_cache_loaded_unlocked()
+        stored_date = str(_SESSION_LOCKED_CACHE.get("session_date") or "")
+        entries = _SESSION_LOCKED_CACHE.get("entries") or {}
+        if is_unlock_window:
+            if entries or stored_date:
+                purged = len(entries)
+                _SESSION_LOCKED_CACHE["session_date"] = ""
+                _SESSION_LOCKED_CACHE["entries"] = {}
+                _write_session_locked_cache_unlocked()
+                if purged:
+                    logger.info("Unlocked/purged %d closed-market session cache entries for live trading", purged)
+        elif stored_date and stored_date != target_locked_date:
+            purged = len(entries)
+            _SESSION_LOCKED_CACHE["session_date"] = target_locked_date
+            _SESSION_LOCKED_CACHE["entries"] = {}
+            _write_session_locked_cache_unlocked()
+            if purged:
+                logger.info("Rolled session_locked_cache from %s to %s (purged %d)", stored_date, target_locked_date, purged)
+    if purged > 0:
+        _invalidate_analysis_ttl_cache()
+    return purged
+
+
+def _get_session_locked_analysis(exchange: str, symbol: str, locked_date: str) -> dict[str, Any] | None:
+    key = f"{exchange.upper()}:{symbol.strip().upper()}"
+    with _SESSION_LOCKED_CACHE_LOCK:
+        _ensure_session_locked_cache_loaded_unlocked()
+        if str(_SESSION_LOCKED_CACHE.get("session_date") or "") != locked_date:
+            return None
+        entry = (_SESSION_LOCKED_CACHE.get("entries") or {}).get(key)
+        if not isinstance(entry, dict) or _parse_float(entry.get("current_price")) <= 0:
+            return None
+        return _ensure_pivot_fields(dict(entry))
+
+
+def _save_session_locked_analysis(
+    exchange: str,
+    symbol: str,
+    locked_date: str,
+    result: dict[str, Any],
+) -> None:
+    if _parse_float(result.get("current_price")) <= 0:
+        return
+    key = f"{exchange.upper()}:{symbol.strip().upper()}"
+    compact_entry = {
+        k: v
+        for k, v in result.items()
+        if k not in {"_cached_ts", "intraday_history", "quota"}
+    }
+    _ensure_pivot_fields(compact_entry)
+    with _SESSION_LOCKED_CACHE_LOCK:
+        _ensure_session_locked_cache_loaded_unlocked()
+        if str(_SESSION_LOCKED_CACHE.get("session_date") or "") != locked_date:
+            _SESSION_LOCKED_CACHE["session_date"] = locked_date
+            _SESSION_LOCKED_CACHE["entries"] = {}
+        _SESSION_LOCKED_CACHE["entries"][key] = compact_entry
+        _write_session_locked_cache_unlocked()
 
 
 def _record_intraday_tick(exchange: str, symbol: str, quote: dict[str, Any] | None) -> None:
@@ -941,88 +1065,121 @@ def _seed_cache_from_edge_ml_snapshot() -> None:
     public/assets/ml_analysis_cache.json on startup so cold Render deploys
     serve core DSE/CSE tickers in <50ms even when the market is closed.
     """
-    edge_cache_file = BASE_DIR.parent / "public" / "assets" / "ml_analysis_cache.json"
-    if not edge_cache_file.exists():
-        return
-    try:
-        raw = json.loads(edge_cache_file.read_text(encoding="utf-8"))
-        analyses = raw.get("analyses") if isinstance(raw, dict) else None
-        if not isinstance(analyses, dict) or not analyses:
-            return
-        seeded_quotes = 0
-        seeded_ohlcv = 0
-        today_iso = str(raw.get("trading_date") or get_bst_now().date().isoformat())[:10]
-        locked_date_iso = get_locked_trading_date().isoformat()
-        is_locked_cycle = today_iso >= locked_date_iso
-        with _WARM_LOOKUP_LOCK:
-            for key, item in analyses.items():
-                if not isinstance(item, dict):
-                    continue
-                parts = str(key).split(":", 1)
-                if len(parts) != 2:
-                    continue
-                exch, sym = parts[0].strip().upper(), parts[1].strip().upper()
-                if exch not in {"DSE", "CSE"} or not SYMBOL_REGEX.match(sym):
-                    continue
-                price = _parse_float(item.get("current_price"))
-                history = item.get("chart_history")
-                last_bar = history[-1] if isinstance(history, list) and history and isinstance(history[-1], dict) else None
-                if price > 0 and sym not in _WARM_SYMBOL_LOOKUP[exch]:
-                    chg_pct = round(_parse_float(item.get("change_pct")), 2)
-                    ycp = round(price / (1.0 + chg_pct / 100.0), 2) if abs(1.0 + chg_pct / 100.0) > 1e-6 else price
-                    bar_date = str(last_bar.get("date") or today_iso)[:10] if last_bar else today_iso
-                    bar_open = _parse_float(last_bar.get("open")) if last_bar else 0.0
-                    bar_high = _parse_float(last_bar.get("high")) if last_bar else 0.0
-                    bar_low = _parse_float(last_bar.get("low")) if last_bar else 0.0
-                    bar_vol = _parse_float(last_bar.get("volume")) if last_bar else 0.0
-                    _WARM_SYMBOL_LOOKUP[exch][sym] = {
-                        "date": bar_date,
-                        "ltp": price,
-                        "open": bar_open if bar_open > 0 else ycp,
-                        "high": max(bar_high, price) if bar_high > 0 else max(price, ycp),
-                        "low": min(bar_low, price) if bar_low > 0 else min(price, ycp),
-                        "close": price,
-                        "ycp": ycp,
-                        "change_pct": chg_pct,
-                        "volume": bar_vol if bar_vol > 0 else _parse_float(item.get("volume")),
-                        "updated_ts": 0.0,
-                        "is_locked_cycle": is_locked_cycle,
-                        "synthetic_ohlc": bar_open <= 0 or bar_high <= 0 or bar_low <= 0,
-                    }
-                    seeded_quotes += 1
-                if isinstance(history, list) and len(history) >= 5:
-                    cache_path = _symbol_cache_path(exch, sym)
-                    should_seed_disk = not cache_path.exists()
-                    if not should_seed_disk and is_locked_cycle:
-                        existing_meta = load_symbol_ohlcv_cache_with_meta(exch, sym)
-                        if existing_meta is not None:
-                            ex_df = existing_meta[0]
-                            ex_last = str(ex_df.iloc[-1]["date"])[:10] if len(ex_df) > 0 else ""
-                            has_dup_tail = (
-                                len(ex_df) >= 2
-                                and abs(float(ex_df.iloc[-1]["close"]) - float(ex_df.iloc[-2]["close"])) <= 1e-6
-                                and abs(float(ex_df.iloc[-1]["volume"]) - float(ex_df.iloc[-2]["volume"])) <= 1e-6
+    edge_candidates = [
+        BASE_DIR.parent / "public" / "data" / "post_market_top80.json",
+        BASE_DIR.parent / "public" / "assets" / "ml_analysis_cache.json",
+    ]
+    _purge_session_locked_cache_if_needed()
+    session_now = get_bd_market_session()
+    is_closed_lock = _is_closed_market_lock_window(session_now)
+    locked_date_iso = get_locked_trading_date().isoformat()
+    seeded_locked_entries: dict[str, dict[str, Any]] = {}
+
+    for edge_cache_file in edge_candidates:
+        if not edge_cache_file.exists():
+            continue
+        try:
+            raw = json.loads(edge_cache_file.read_text(encoding="utf-8"))
+            analyses = raw.get("analyses") if isinstance(raw, dict) else None
+            if not isinstance(analyses, dict) or not analyses:
+                continue
+            seeded_quotes = 0
+            seeded_ohlcv = 0
+            today_iso = str(raw.get("trading_date") or get_bst_now().date().isoformat())[:10]
+            is_locked_cycle = today_iso >= locked_date_iso
+            with _WARM_LOOKUP_LOCK:
+                for key, item in analyses.items():
+                    if not isinstance(item, dict):
+                        continue
+                    parts = str(key).split(":", 1)
+                    if len(parts) != 2:
+                        continue
+                    exch, sym = parts[0].strip().upper(), parts[1].strip().upper()
+                    if exch not in {"DSE", "CSE"} or not SYMBOL_REGEX.match(sym):
+                        continue
+                    if is_closed_lock and is_locked_cycle and f"{exch}:{sym}" not in seeded_locked_entries:
+                        price_val = _parse_float(item.get("current_price"))
+                        if price_val > 0 and isinstance(item.get("chart_history"), list) and len(item["chart_history"]) >= 2:
+                            seeded_item = _ensure_pivot_fields(
+                                {k: v for k, v in item.items() if k not in {"_cached_ts", "intraday_history", "quota"}}
                             )
-                            if ex_last < today_iso or (ex_last > locked_date_iso and has_dup_tail):
-                                should_seed_disk = True
-                    if should_seed_disk:
-                        df_hist = _normalize_ohlcv_df(pd.DataFrame(history))
-                        if df_hist is not None and len(df_hist) >= 5:
-                            save_symbol_ohlcv_cache(
-                                exch,
-                                sym,
-                                df_hist,
-                                str(item.get("data_source") or f"Official {exch} Warm 90D OHLCV"),
-                            )
-                            seeded_ohlcv += 1
-        if seeded_quotes or seeded_ohlcv:
-            logger.info(
-                "Seeded startup caches from ml_analysis_cache.json (quotes=%d, ohlcv=%d)",
-                seeded_quotes,
-                seeded_ohlcv,
-            )
-    except Exception as exc:
-        logger.debug("Failed seeding startup caches from ml_analysis_cache.json: %s", exc)
+                            seeded_locked_entries[f"{exch}:{sym}"] = seeded_item
+                    price = _parse_float(item.get("current_price"))
+                    history = item.get("chart_history")
+                    last_bar = history[-1] if isinstance(history, list) and history and isinstance(history[-1], dict) else None
+                    if price > 0 and sym not in _WARM_SYMBOL_LOOKUP[exch]:
+                        chg_pct = round(_parse_float(item.get("change_pct")), 2)
+                        ycp = round(price / (1.0 + chg_pct / 100.0), 2) if abs(1.0 + chg_pct / 100.0) > 1e-6 else price
+                        bar_date = str(last_bar.get("date") or today_iso)[:10] if last_bar else today_iso
+                        bar_open = _parse_float(last_bar.get("open")) if last_bar else 0.0
+                        bar_high = _parse_float(last_bar.get("high")) if last_bar else 0.0
+                        bar_low = _parse_float(last_bar.get("low")) if last_bar else 0.0
+                        bar_vol = _parse_float(last_bar.get("volume")) if last_bar else 0.0
+                        _WARM_SYMBOL_LOOKUP[exch][sym] = {
+                            "date": bar_date,
+                            "ltp": price,
+                            "open": bar_open if bar_open > 0 else ycp,
+                            "high": max(bar_high, price) if bar_high > 0 else max(price, ycp),
+                            "low": min(bar_low, price) if bar_low > 0 else min(price, ycp),
+                            "close": price,
+                            "ycp": ycp,
+                            "change_pct": chg_pct,
+                            "volume": bar_vol if bar_vol > 0 else _parse_float(item.get("volume")),
+                            "updated_ts": 0.0,
+                            "is_locked_cycle": is_locked_cycle,
+                            "synthetic_ohlc": bar_open <= 0 or bar_high <= 0 or bar_low <= 0,
+                        }
+                        seeded_quotes += 1
+                    if isinstance(history, list) and len(history) >= 5:
+                        cache_path = _symbol_cache_path(exch, sym)
+                        should_seed_disk = not cache_path.exists()
+                        if not should_seed_disk and is_locked_cycle:
+                            existing_meta = load_symbol_ohlcv_cache_with_meta(exch, sym)
+                            if existing_meta is not None:
+                                ex_df = existing_meta[0]
+                                ex_last = str(ex_df.iloc[-1]["date"])[:10] if len(ex_df) > 0 else ""
+                                has_dup_tail = (
+                                    len(ex_df) >= 2
+                                    and abs(float(ex_df.iloc[-1]["close"]) - float(ex_df.iloc[-2]["close"])) <= 1e-6
+                                    and abs(float(ex_df.iloc[-1]["volume"]) - float(ex_df.iloc[-2]["volume"])) <= 1e-6
+                                )
+                                if ex_last < today_iso or (ex_last > locked_date_iso and has_dup_tail):
+                                    should_seed_disk = True
+                        if should_seed_disk:
+                            df_hist = _normalize_ohlcv_df(pd.DataFrame(history))
+                            if df_hist is not None and len(df_hist) >= 5:
+                                save_symbol_ohlcv_cache(
+                                    exch,
+                                    sym,
+                                    df_hist,
+                                    str(item.get("data_source") or f"Official {exch} Warm 90D OHLCV"),
+                                )
+                                seeded_ohlcv += 1
+            if seeded_quotes or seeded_ohlcv:
+                logger.info(
+                    "Seeded startup caches from %s (quotes=%d, ohlcv=%d)",
+                    edge_cache_file.name,
+                    seeded_quotes,
+                    seeded_ohlcv,
+                )
+        except Exception as exc:
+            logger.debug("Failed seeding startup caches from %s: %s", edge_cache_file.name, exc)
+
+    if is_closed_lock and seeded_locked_entries:
+        with _SESSION_LOCKED_CACHE_LOCK:
+            _ensure_session_locked_cache_loaded_unlocked()
+            if str(_SESSION_LOCKED_CACHE.get("session_date") or "") != locked_date_iso:
+                _SESSION_LOCKED_CACHE["session_date"] = locked_date_iso
+                _SESSION_LOCKED_CACHE["entries"] = {}
+            existing_entries = _SESSION_LOCKED_CACHE["entries"]
+            added = 0
+            for k, v in seeded_locked_entries.items():
+                if k not in existing_entries:
+                    existing_entries[k] = v
+                    added += 1
+            if added > 0:
+                _write_session_locked_cache_unlocked()
+                logger.info("Seeded %d entries into session_locked_cache.json (%s)", added, locked_date_iso)
 
     # Also seed Home Page Top Picks from public/assets/market_snapshot.json / daily_picks.json so picks always resolve
     for snap_name in ("market_snapshot.json", "daily_picks.json"):
@@ -2301,7 +2458,19 @@ async def fetch_and_analyze_stock(
     *,
     skip_llm: bool = False,
 ) -> dict[str, Any] | None:
-    session = get_bd_market_session()
+    now_bst = get_bst_now()
+    session = get_bd_market_session(now_bst)
+    _purge_session_locked_cache_if_needed(now_bst)
+    locked_date = str(session.get("locked_date") or get_locked_trading_date(now_bst).isoformat())[:10]
+    is_closed_lock = _is_closed_market_lock_window(session)
+
+    if is_closed_lock:
+        disk_locked = _get_session_locked_analysis(exchange, symbol, locked_date)
+        if disk_locked is not None:
+            disk_locked["session"] = session
+            disk_locked["intraday_history"] = _get_intraday_ticks(exchange, symbol)
+            return disk_locked
+
     cache_key = f"analyze:{exchange}:{symbol}"
     cached = cache_get(cache_key)
     warm_quote = _get_warm_lookup_quote(exchange, symbol)
@@ -2344,6 +2513,8 @@ async def fetch_and_analyze_stock(
     result["session"] = session
     result["is_stale"] = is_stale
     result["intraday_history"] = _get_intraday_ticks(exchange, symbol)
+    if is_closed_lock and not is_stale and float(result.get("current_price") or 0.0) > 0:
+        _save_session_locked_analysis(exchange, symbol, locked_date, result)
     cache_entry = {**result, "_cached_ts": time.time()}
     cache_ttl = 60 if is_stale else (180 if session["is_live"] else 3600)
     cache_set(cache_key, cache_entry, ttl_seconds=cache_ttl)
@@ -2603,6 +2774,7 @@ async def lifespan(_app: FastAPI):
             try:
                 now_bst = get_bst_now()
                 session = get_bd_market_session(now_bst)
+                _purge_session_locked_cache_if_needed(now_bst)
                 cycle_key = get_market_cycle_key(now_bst)
                 minutes = now_bst.hour * 60 + now_bst.minute
                 is_closing_lock_window = (

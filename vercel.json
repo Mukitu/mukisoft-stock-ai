@@ -5,7 +5,7 @@
   "framework": "vite",
   "rewrites": [
     {
-      "source": "/((?!google5f372fffb554b5a0\\.html|sitemap\\.xml|robots\\.txt|assets/).*)",
+      "source": "/((?!google5f372fffb554b5a0\\.html|sitemap\\.xml|robots\\.txt|assets/|data/).*)",
       "destination": "/index.html"
     }
   ]

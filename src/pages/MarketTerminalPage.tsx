@@ -15,6 +15,7 @@ import {
 } from '../components/charts/TradingViewTerminal';
 import { buildStructuredBanglaReport, toBanglaDigits } from '../utils/quantConsensus';
 import { buildTimeframeOhlcv } from '../utils/chartTimeframes';
+import { isClosedMarketLockWindow } from '../utils/bdMarketSession';
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
 
 const DEFAULT_MARKET_SYMBOL = 'SQURPHARMA';
@@ -92,6 +93,7 @@ export function MarketTerminalPage() {
   const {
     data: analysis,
     isFetching,
+    isLiveRefreshing,
     isError,
     error: queryError,
     refetch,
@@ -437,6 +439,17 @@ export function MarketTerminalPage() {
                 সর্বশেষ ক্লোজিং ক্যাশ
               </span>
             )}
+            {analysis && !analysis.is_stale && isClosedMarketLockWindow() && (
+              <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
+                ক্লোজিং সেশন লকড
+              </span>
+            )}
+            {isLiveRefreshing && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                <RefreshCw className="w-3 h-3 animate-spin" />
+                <span>আপডেট সিঙ্ক হচ্ছে...</span>
+              </span>
+            )}
             {toggles.sma && <span className="text-amber-600 font-semibold">SMA(20)</span>}
             {toggles.ema && <span className="text-sky-600 font-semibold">EMA(20)</span>}
             {toggles.bb && <span className="text-purple-600 font-semibold">BB(20,2)</span>}
@@ -496,6 +509,7 @@ export function MarketTerminalPage() {
               </div>
               <h2 className="text-base font-bold text-slate-900">{report.decisionTitle}</h2>
               <p className="text-sm text-slate-700 leading-relaxed">{report.decisionSummary}</p>
+              <p className="text-xs text-slate-600">{report.pivotNote}</p>
               <p className="text-xs text-slate-600">{report.actionNote}</p>
             </div>
             <button

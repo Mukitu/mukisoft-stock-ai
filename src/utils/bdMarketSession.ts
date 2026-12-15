@@ -147,6 +147,16 @@ export function getBstCycleStamp(baseDate: Date = new Date()): string {
   return `${getLockedTradingDateBst(baseDate)}_${POST_MARKET_READY_STAMP}`;
 }
 
+/**
+ * True during the closed-market lock window:
+ * 2:40 PM BST through next trading day 10:00 AM BST (plus Fri/Sat weekends).
+ * Automatically returns false at 10:00 AM BST on trading days (Sun–Thu).
+ */
+export function isClosedMarketLockWindow(baseDate: Date = new Date()): boolean {
+  const session = getBDMarketSession(baseDate);
+  return !session.is_live && session.session_phase !== 'POST_MARKET_BUFFER';
+}
+
 export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionInfo {
   const p = getDhakaParts(baseDate);
   const day = p.weekday; // 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
