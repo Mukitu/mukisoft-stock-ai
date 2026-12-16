@@ -1,27 +1,27 @@
 {
   "schema_version": 3,
-  "generated_at_bst": "16 Dec 2026, 09:55 AM",
-  "trading_date": "2026-12-15",
+  "generated_at_bst": "17 Dec 2026, 01:06 AM",
+  "trading_date": "2026-12-16",
   "market_status": "closing",
   "indices": {
     "dsex": "5,684.41",
-    "dsex_change": 50.93,
-    "dsex_change_pct": 0.9,
-    "ds30": "2,126.01",
-    "ds30_change": 12.7,
-    "ds30_change_pct": 0.6,
-    "dses": "1,091.08"
+    "dsex_change": 27.58,
+    "dsex_change_pct": 0.49,
+    "ds30": "2,119.50",
+    "ds30_change": 6.2,
+    "ds30_change_pct": 0.29,
+    "dses": "1,084.46"
   },
   "session": {
     "is_live": false,
     "is_locked": true,
-    "locked_date": "2026-12-15",
+    "locked_date": "2026-12-16",
     "mode": "PRE_MARKET",
     "session_phase": "PRE_MARKET",
     "badge": "প্রি-মার্কেট প্রস্তুতি · আজ সকাল ১০:০০টায় লেনদেন শুরু (১০:০০ AM – ২:২০ PM BST)",
     "headline": "প্রি-মার্কেট কোয়ান্টিটেটিভ স্ক্রিনার: ক্লোজিং টেকনিক্যাল ফিল্টার",
     "subtext": "সর্বশেষ ২:৪০ PM BST পাবলিক ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক টেকনিক্যাল রিসার্চ তালিকা",
-    "bd_time": "16 Dec 2026, 09:55 AM BST"
+    "bd_time": "17 Dec 2026, 01:06 AM BST"
   },
   "picks": [
     {
