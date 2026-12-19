@@ -114,7 +114,7 @@ export function HomePage() {
 
           {/* Block 2: Supabase Auth / Free Trial & Member Status Card */}
           <div className="order-2 lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 flex flex-col w-full min-w-0">
-            <AuthCard initialMode="signup" embeddedInHero={true} />
+            <AuthCard initialMode="login" embeddedInHero={true} />
           </div>
 
           {/* Block 3: Quick Stock Search & Trust Metrics */}

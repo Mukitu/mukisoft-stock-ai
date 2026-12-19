@@ -15,9 +15,12 @@ import { MarketTerminalPage } from './pages/MarketTerminalPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { AboutPage } from './pages/AboutPage';
 import { ContactPage } from './pages/ContactPage';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 import { RiskDisclosurePage } from './pages/RiskDisclosurePage';
+import { TermsPage } from './pages/TermsPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -76,14 +79,18 @@ export function App() {
               <Navbar />
               <Routes>
                 <Route path="/" element={<HomePage />} />
+                <Route path="/auth" element={<AuthPage initialMode="login" />} />
                 <Route path="/login" element={<AuthPage initialMode="login" />} />
                 <Route path="/signup" element={<AuthPage initialMode="signup" />} />
+                <Route path="/reset-password" element={<ResetPasswordPage />} />
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/admin" element={<AdminPage />} />
                 <Route path="/analyzer" element={<AnalyzerPage />} />
                 <Route path="/market" element={<MarketTerminalPage />} />
                 <Route path="/about" element={<AboutPage />} />
                 <Route path="/contact" element={<ContactPage />} />
+                <Route path="/privacy" element={<PrivacyPolicyPage />} />
+                <Route path="/terms" element={<TermsPage />} />
                 <Route path="/disclaimer" element={<RiskDisclosurePage />} />
                 <Route path="/risk-disclosure" element={<RiskDisclosurePage />} />
                 <Route path="/risk-policy" element={<RiskDisclosurePage />} />

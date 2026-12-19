@@ -34,6 +34,12 @@ export function Footer() {
             <Link to="/contact" className="hover:text-blue-700 transition-colors">
               যোগাযোগ
             </Link>
+            <Link to="/privacy" className="hover:text-blue-700 transition-colors">
+              Privacy Policy
+            </Link>
+            <Link to="/terms" className="hover:text-blue-700 transition-colors">
+              Terms of Service
+            </Link>
             <Link to="/risk-disclosure" className="text-blue-700 hover:underline font-semibold">
               শর্তাবলি, BO নীতিমালা, প্রাইভেসি ও রিফান্ড
             </Link>

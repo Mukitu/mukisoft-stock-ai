@@ -2,10 +2,12 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   Loader2,
   Lock,
   ShieldCheck,
@@ -13,7 +15,19 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { supabase } from '../../lib/supabaseClient';
 import { toBanglaDigits } from '../../utils/quantConsensus';
+
+function mapPasswordResetRequestError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes('rate limit') || lower.includes('for security purposes')) {
+    return 'নিরাপত্তার কারণে অনেকবার চেষ্টা করা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
+  }
+  if (lower.includes('invalid email') || lower.includes('unable to validate email')) {
+    return 'অনুগ্রহ করে একটি সঠিক ইমেইল ঠিকানা লিখুন।';
+  }
+  return message || 'পাসওয়ার্ড রিসেট লিংক পাঠাতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।';
+}
 
 function GoogleLogoIcon({ className = 'w-4 h-4 shrink-0' }: { className?: string }) {
   return (
@@ -50,7 +64,7 @@ interface AuthCardProps {
 }
 
 export function AuthCard({
-  initialMode = 'signup',
+  initialMode = 'login',
   embeddedInHero = false,
   onSuccess,
 }: AuthCardProps) {
@@ -75,13 +89,14 @@ export function AuthCard({
 
   const trialDays = Math.max(0, Number(platformSettings.free_trial_days || 0));
 
-  const [mode, setMode] = useState<'signup' | 'login'>(initialMode);
+  const [mode, setMode] = useState<'signup' | 'login' | 'forgot'>(initialMode);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [consentAgreed, setConsentAgreed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -278,67 +293,112 @@ export function AuthCard({
     }
   };
 
+  const handleResetRequest = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    clearOAuthError();
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setErrorMsg('অনুগ্রহ করে একটি সঠিক ইমেইল ঠিকানা লিখুন।');
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: window.location.origin + '/reset-password',
+      });
+      if (error) {
+        setErrorMsg(mapPasswordResetRequestError(error.message));
+        return;
+      }
+      setInfoMsg(
+        'আপনার ইমেইলে পাসওয়ার্ড রিসেট লিংক পাঠানো হয়েছে। অনুগ্রহ করে ইনবক্স বা স্প্যাম ফোল্ডার চেক করুন।'
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      setErrorMsg(mapPasswordResetRequestError(message));
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
   return (
     <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4 w-full min-w-0">
       {/* Header Badge */}
       <div className="space-y-1.5">
-        {trialDays > 0 && (
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {toBanglaDigits(trialDays)} দিনের ফ্রি ফুল-অ্যাক্সেস ট্রায়াল · Free Trial
-            </span>
+        {mode === 'forgot' ? (
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-bold">
+            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+            <span>পাসওয়ার্ড রিকভারি · Password Reset</span>
           </div>
+        ) : (
+          trialDays > 0 && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {toBanglaDigits(trialDays)} দিনের ফ্রি ফুল-অ্যাক্সেস ট্রায়াল · Free Trial
+              </span>
+            </div>
+          )
         )}
         <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
-          {mode === 'signup'
-            ? 'নতুন অ্যাকাউন্ট খুলুন (Sign Up)'
-            : 'অ্যাকাউন্টে লগইন করুন (Login)'}
+          {mode === 'forgot'
+            ? 'পাসওয়ার্ড রিসেট করুন (Reset Password)'
+            : mode === 'signup'
+              ? 'নতুন অ্যাকাউন্ট খুলুন (Sign Up)'
+              : 'অ্যাকাউন্টে লগইন করুন (Login)'}
         </h2>
         <p className="text-xs text-slate-600 leading-relaxed">
-          {mode === 'signup'
-            ? trialDays > 0
-              ? `নাম, ইমেইল ও পাসওয়ার্ড দিয়ে যোগ দিন—সাথে পাচ্ছেন ${toBanglaDigits(trialDays)} দিনের সম্পূর্ণ ফ্রি ট্রায়াল ও ব্যক্তিগত ওয়াচলিস্ট।`
-              : 'নাম, ইমেইল ও পাসওয়ার্ড দিয়ে যোগ দিন এবং আপনার ব্যক্তিগত ওয়াচলিস্ট ও দৈনিক ২টি ফ্রি স্ক্রিনার ব্যবহার করুন।'
-            : 'আপনার রেজিস্টার্ড ইমেইল ও পাসওয়ার্ড দিয়ে ড্যাশবোর্ড ও ওয়াচলিস্টে প্রবেশ করুন।'}
+          {mode === 'forgot'
+            ? 'আপনার রেজিস্টার্ড ইমেইল ঠিকানা দিন। আমরা পাসওয়ার্ড রিসেট করার নিরাপদ লিংক পাঠিয়ে দেব।'
+            : mode === 'signup'
+              ? trialDays > 0
+                ? `নাম, ইমেইল ও পাসওয়ার্ড দিয়ে যোগ দিন—সাথে পাচ্ছেন ${toBanglaDigits(trialDays)} দিনের সম্পূর্ণ ফ্রি ট্রায়াল ও ব্যক্তিগত ওয়াচলিস্ট।`
+                : 'নাম, ইমেইল ও পাসওয়ার্ড দিয়ে যোগ দিন এবং আপনার ব্যক্তিগত ওয়াচলিস্ট ও দৈনিক ২টি ফ্রি স্ক্রিনার ব্যবহার করুন।'
+              : 'আপনার রেজিস্টার্ড ইমেইল ও পাসওয়ার্ড দিয়ে ড্যাশবোর্ড ও ওয়াচলিস্টে প্রবেশ করুন।'}
         </p>
       </div>
 
-      {/* Mode Switch Tabs */}
-      <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
-        <button
-          type="button"
-          onClick={() => {
-            setMode('signup');
-            setErrorMsg(null);
-            setInfoMsg(null);
-            clearOAuthError();
-          }}
-          className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-            mode === 'signup'
-              ? 'bg-white text-blue-700 shadow-2xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          সাইন-আপ (Sign Up)
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setMode('login');
-            setErrorMsg(null);
-            setInfoMsg(null);
-            clearOAuthError();
-          }}
-          className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-            mode === 'login'
-              ? 'bg-white text-blue-700 shadow-2xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          লগইন (Login)
-        </button>
-      </div>
+      {mode !== 'forgot' && (
+        /* Mode Switch Tabs */
+        <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('login');
+              setErrorMsg(null);
+              setInfoMsg(null);
+              clearOAuthError();
+            }}
+            className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              mode === 'login'
+                ? 'bg-white text-blue-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            লগইন (Login)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('signup');
+              setErrorMsg(null);
+              setInfoMsg(null);
+              clearOAuthError();
+            }}
+            className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              mode === 'signup'
+                ? 'bg-white text-blue-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            সাইন-আপ (Sign Up)
+          </button>
+        </div>
+      )}
 
       {activeError && (
         <div
@@ -351,174 +411,251 @@ export function AuthCard({
       )}
 
       {infoMsg && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 leading-relaxed">
-          {infoMsg}
+        <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 leading-relaxed">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          <span>{infoMsg}</span>
         </div>
       )}
 
-      {/* Seamless Google OAuth Button (Sign-Up & Login) */}
-      <div className="space-y-2.5">
-        <button
-          type="button"
-          onClick={() => void handleGoogleAuth()}
-          disabled={googleLoading || submitting}
-          className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-2.5 sm:py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 disabled:opacity-60 disabled:cursor-not-allowed text-slate-800 text-xs sm:text-sm font-semibold shadow-2xs transition-colors cursor-pointer"
-        >
-          {googleLoading ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
-              <span>গুগল-এ রিডাইরেক্ট হচ্ছে...</span>
-            </>
-          ) : (
-            <>
-              <GoogleLogoIcon className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0" />
-              <span>Continue with Google / গুগল দিয়ে চালিয়ে যান</span>
-            </>
-          )}
-        </button>
-
-        {mode === 'signup' && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-2 text-[11px] text-slate-600 leading-relaxed">
-            <strong className="text-slate-800">শিক্ষামূলক ও ঝুঁকি সতর্কতা:</strong> গুগল বা ইমেইল দিয়ে অ্যাকাউন্ট তৈরি করলে আপনি সম্মত হচ্ছেন যে এটি কেবল একটি শিক্ষামূলক ও নিজস্ব রিসার্চ সফটওয়্যার—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার গ্যারান্টি নয়। সকল বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণ নিজস্ব।{' '}
-            <Link
-              to="/risk-disclosure"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-700 font-semibold underline hover:text-blue-800"
-            >
-              শর্তাবলি ও ঝুঁকি নীতিমালা
-            </Link>
-          </div>
-        )}
-      </div>
-
-      {/* Crisp OR Divider */}
-      <div className="relative flex items-center">
-        <div className="flex-grow border-t border-slate-200" />
-        <span className="shrink-0 mx-3 text-[11px] font-bold tracking-wide text-slate-400">
-          অথবা / OR
-        </span>
-        <div className="flex-grow border-t border-slate-200" />
-      </div>
-
-      <form onSubmit={handleSubmit} className="space-y-3.5">
-        {mode === 'signup' && (
+      {mode === 'forgot' ? (
+        <form onSubmit={handleResetRequest} className="space-y-4">
           <div>
             <label
-              htmlFor={embeddedInHero ? 'hero-full-name' : 'auth-full-name'}
+              htmlFor={embeddedInHero ? 'hero-reset-email' : 'auth-reset-email'}
               className="block text-xs font-semibold text-slate-700 mb-1"
             >
-              পূর্ণ নাম (Full Name) *
+              ইমেইল ঠিকানা (Email) *
             </label>
             <input
-              id={embeddedInHero ? 'hero-full-name' : 'auth-full-name'}
-              type="text"
+              id={embeddedInHero ? 'hero-reset-email' : 'auth-reset-email'}
+              type="email"
               required
-              minLength={2}
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="আপনার পূর্ণ নাম লিখুন"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@example.com"
               className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
             />
           </div>
-        )}
 
-        <div>
-          <label
-            htmlFor={embeddedInHero ? 'hero-email' : 'auth-email'}
-            className="block text-xs font-semibold text-slate-700 mb-1"
+          <button
+            type="submit"
+            disabled={resetLoading}
+            className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer"
           >
-            ইমেইল ঠিকানা (Email) *
-          </label>
-          <input
-            id={embeddedInHero ? 'hero-email' : 'auth-email'}
-            type="email"
-            required
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@example.com"
-            className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
-          />
-        </div>
+            {resetLoading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>রিসেট লিংক পাঠানো হচ্ছে...</span>
+              </>
+            ) : (
+              <>
+                <span>রিসেট লিংক পাঠান</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
+            )}
+          </button>
 
-        <div>
-          <label
-            htmlFor={embeddedInHero ? 'hero-password' : 'auth-password'}
-            className="block text-xs font-semibold text-slate-700 mb-1"
-          >
-            পাসওয়ার্ড (Password) *
-          </label>
-          <div className="relative">
-            <input
-              id={embeddedInHero ? 'hero-password' : 'auth-password'}
-              type={showPassword ? 'text' : 'password'}
-              required
-              minLength={6}
-              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড"
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 pr-10 text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
-            />
+          <div className="text-center pt-1">
             <button
               type="button"
-              onClick={() => setShowPassword((prev) => !prev)}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              onClick={() => {
+                setMode('login');
+                setErrorMsg(null);
+                setInfoMsg(null);
+                clearOAuthError();
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-blue-700 transition-colors cursor-pointer"
             >
-              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>লগইনে ফিরে যান</span>
             </button>
           </div>
-        </div>
+        </form>
+      ) : (
+        <>
+          {/* Seamless Google OAuth Button (Sign-Up & Login) */}
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => void handleGoogleAuth()}
+              disabled={googleLoading || submitting}
+              className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-2.5 sm:py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 disabled:opacity-60 disabled:cursor-not-allowed text-slate-800 text-xs sm:text-sm font-semibold shadow-2xs transition-colors cursor-pointer"
+            >
+              {googleLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
+                  <span>গুগল-এ রিডাইরেক্ট হচ্ছে...</span>
+                </>
+              ) : (
+                <>
+                  <GoogleLogoIcon className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0" />
+                  <span>Continue with Google / গুগল দিয়ে চালিয়ে যান</span>
+                </>
+              )}
+            </button>
 
-        {mode === 'signup' && (
-          <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-[11px] sm:text-xs text-slate-700 leading-relaxed cursor-pointer">
-            <input
-              type="checkbox"
-              required
-              checked={consentAgreed}
-              onChange={(e) => setConsentAgreed(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700 shrink-0 cursor-pointer"
-            />
-            <span>
-              <strong className="text-slate-900">I Agree (সম্মতি):</strong> এটি কেবল একটি শিক্ষামূলক ও নিজস্ব রিসার্চ কোয়ান্টিটেটিভ সফটওয়্যার—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার গ্যারান্টি নয়। আমার সকল বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণ নিজস্ব।{' '}
-              <Link
-                to="/risk-disclosure"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-700 font-semibold underline hover:text-blue-800"
-              >
-                শর্তাবলি ও ঝুঁকি নীতিমালা
-              </Link>
+            {mode === 'signup' && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-2 text-[11px] text-slate-600 leading-relaxed">
+                <strong className="text-slate-800">শিক্ষামূলক ও ঝুঁকি সতর্কতা:</strong> গুগল বা ইমেইল দিয়ে অ্যাকাউন্ট তৈরি করলে আপনি সম্মত হচ্ছেন যে এটি কেবল একটি শিক্ষামূলক ও নিজস্ব রিসার্চ সফটওয়্যার—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার গ্যারান্টি নয়। সকল বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণ নিজস্ব।{' '}
+                <Link
+                  to="/risk-disclosure"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-700 font-semibold underline hover:text-blue-800"
+                >
+                  শর্তাবলি ও ঝুঁকি নীতিমালা
+                </Link>
+              </div>
+            )}
+          </div>
+
+          {/* Crisp OR Divider */}
+          <div className="relative flex items-center">
+            <div className="flex-grow border-t border-slate-200" />
+            <span className="shrink-0 mx-3 text-[11px] font-bold tracking-wide text-slate-400">
+              অথবা / OR
             </span>
-          </label>
-        )}
+            <div className="flex-grow border-t border-slate-200" />
+          </div>
 
-        <button
-          type="submit"
-          disabled={submitting || googleLoading}
-          className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer"
-        >
-          {submitting ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>{mode === 'signup' ? 'অ্যাকাউন্ট তৈরি হচ্ছে...' : 'লগইন হচ্ছে...'}</span>
-            </>
-          ) : (
-            <>
-              <span>
-                {mode === 'signup'
-                  ? trialDays > 0
-                    ? `ফ্রি ট্রায়াল শুরু করুন (${toBanglaDigits(trialDays)} দিন)`
-                    : 'ফ্রি অ্যাকাউন্ট তৈরি করুন (Sign Up)'
-                  : 'লগইন করুন (Sign In)'}
-              </span>
-              <ArrowRight className="w-4 h-4" />
-            </>
-          )}
-        </button>
-      </form>
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            {mode === 'signup' && (
+              <div>
+                <label
+                  htmlFor={embeddedInHero ? 'hero-full-name' : 'auth-full-name'}
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  পূর্ণ নাম (Full Name) *
+                </label>
+                <input
+                  id={embeddedInHero ? 'hero-full-name' : 'auth-full-name'}
+                  type="text"
+                  required
+                  minLength={2}
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="আপনার পূর্ণ নাম লিখুন"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor={embeddedInHero ? 'hero-email' : 'auth-email'}
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                ইমেইল ঠিকানা (Email) *
+              </label>
+              <input
+                id={embeddedInHero ? 'hero-email' : 'auth-email'}
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@example.com"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor={embeddedInHero ? 'hero-password' : 'auth-password'}
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                পাসওয়ার্ড (Password) *
+              </label>
+              <div className="relative">
+                <input
+                  id={embeddedInHero ? 'hero-password' : 'auth-password'}
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 pr-10 text-sm text-slate-900 outline-none focus:border-blue-700 focus:bg-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {mode === 'login' && (
+                <div className="mt-1.5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('forgot');
+                      setErrorMsg(null);
+                      setInfoMsg(null);
+                      clearOAuthError();
+                    }}
+                    className="text-[11px] font-semibold text-blue-700 hover:text-blue-800 hover:underline transition-colors cursor-pointer"
+                  >
+                    পাসওয়ার্ড ভুলে গেছেন? (Forgot Password)
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {mode === 'signup' && (
+              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-[11px] sm:text-xs text-slate-700 leading-relaxed cursor-pointer">
+                <input
+                  type="checkbox"
+                  required
+                  checked={consentAgreed}
+                  onChange={(e) => setConsentAgreed(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700 shrink-0 cursor-pointer"
+                />
+                <span>
+                  <strong className="text-slate-900">I Agree (সম্মতি):</strong> এটি কেবল একটি শিক্ষামূলক ও নিজস্ব রিসার্চ কোয়ান্টিটেটিভ সফটওয়্যার—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার গ্যারান্টি নয়। আমার সকল বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণ নিজস্ব।{' '}
+                  <Link
+                    to="/risk-disclosure"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-700 font-semibold underline hover:text-blue-800"
+                  >
+                    শর্তাবলি ও ঝুঁকি নীতিমালা
+                  </Link>
+                </span>
+              </label>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting || googleLoading}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{mode === 'signup' ? 'অ্যাকাউন্ট তৈরি হচ্ছে...' : 'লগইন হচ্ছে...'}</span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {mode === 'signup'
+                      ? trialDays > 0
+                        ? `ফ্রি ট্রায়াল শুরু করুন (${toBanglaDigits(trialDays)} দিন)`
+                        : 'ফ্রি অ্যাকাউন্ট তৈরি করুন (Sign Up)'
+                      : 'লগইন করুন (Sign In)'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+        </>
+      )}
 
       <div className="flex items-center gap-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
         <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />

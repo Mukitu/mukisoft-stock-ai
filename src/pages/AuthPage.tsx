@@ -14,7 +14,13 @@ export function AuthPage({ initialMode = 'login' }: AuthPageProps) {
   const navigate = useNavigate();
   const rawFrom = ((location.state as { from?: string } | null)?.from || '').trim();
   const redirectTarget =
-    rawFrom && rawFrom !== '/login' && rawFrom !== '/signup' ? rawFrom : '/dashboard';
+    rawFrom &&
+    rawFrom !== '/login' &&
+    rawFrom !== '/signup' &&
+    rawFrom !== '/auth' &&
+    rawFrom !== '/reset-password'
+      ? rawFrom
+      : '/dashboard';
 
   if (loading) {
     return (
