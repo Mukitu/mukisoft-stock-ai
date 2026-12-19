@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowRight,
   CheckCircle2,
   Eye,
@@ -13,6 +14,34 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { toBanglaDigits } from '../../utils/quantConsensus';
+
+function GoogleLogoIcon({ className = 'w-4 h-4 shrink-0' }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+      />
+    </svg>
+  );
+}
 
 interface AuthCardProps {
   initialMode?: 'signup' | 'login';
@@ -39,6 +68,9 @@ export function AuthCard({
     openUpgradeModal,
     signUpWithEmail,
     signInWithEmail,
+    signInWithGoogle,
+    oauthError,
+    clearOAuthError,
   } = useAuth();
 
   const trialDays = Math.max(0, Number(platformSettings.free_trial_days || 0));
@@ -50,14 +82,20 @@ export function AuthCard({
   const [showPassword, setShowPassword] = useState(false);
   const [consentAgreed, setConsentAgreed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const activeError = errorMsg || oauthError;
 
   // If already logged in and shown in Hero, display compact Member Access Card
   if (user && embeddedInHero) {
     const displayName =
       profile?.full_name?.trim() ||
-      (typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : '') ||
+      (typeof user.user_metadata?.full_name === 'string'
+        ? user.user_metadata.full_name.trim()
+        : '') ||
+      (typeof user.user_metadata?.name === 'string' ? user.user_metadata.name.trim() : '') ||
       user.email ||
       'Member';
 
@@ -170,10 +208,25 @@ export function AuthCard({
     );
   }
 
+  const handleGoogleAuth = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    clearOAuthError();
+    setGoogleLoading(true);
+
+    const res = await signInWithGoogle();
+    if (res.error) {
+      setErrorMsg(res.error);
+      setGoogleLoading(false);
+    }
+    // On success Supabase redirects the browser to Google and back to /dashboard
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+    clearOAuthError();
 
     if (mode === 'signup') {
       if (fullName.trim().length < 2) {
@@ -259,6 +312,7 @@ export function AuthCard({
             setMode('signup');
             setErrorMsg(null);
             setInfoMsg(null);
+            clearOAuthError();
           }}
           className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
             mode === 'signup'
@@ -274,6 +328,7 @@ export function AuthCard({
             setMode('login');
             setErrorMsg(null);
             setInfoMsg(null);
+            clearOAuthError();
           }}
           className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
             mode === 'login'
@@ -285,9 +340,13 @@ export function AuthCard({
         </button>
       </div>
 
-      {errorMsg && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800 leading-relaxed">
-          {errorMsg}
+      {activeError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800 leading-relaxed"
+        >
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+          <span>{activeError}</span>
         </div>
       )}
 
@@ -296,6 +355,51 @@ export function AuthCard({
           {infoMsg}
         </div>
       )}
+
+      {/* Seamless Google OAuth Button (Sign-Up & Login) */}
+      <div className="space-y-2.5">
+        <button
+          type="button"
+          onClick={() => void handleGoogleAuth()}
+          disabled={googleLoading || submitting}
+          className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-2.5 sm:py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 disabled:opacity-60 disabled:cursor-not-allowed text-slate-800 text-xs sm:text-sm font-semibold shadow-2xs transition-colors cursor-pointer"
+        >
+          {googleLoading ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
+              <span>গুগল-এ রিডাইরেক্ট হচ্ছে...</span>
+            </>
+          ) : (
+            <>
+              <GoogleLogoIcon className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0" />
+              <span>Continue with Google / গুগল দিয়ে চালিয়ে যান</span>
+            </>
+          )}
+        </button>
+
+        {mode === 'signup' && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-2 text-[11px] text-slate-600 leading-relaxed">
+            <strong className="text-slate-800">শিক্ষামূলক ও ঝুঁকি সতর্কতা:</strong> গুগল বা ইমেইল দিয়ে অ্যাকাউন্ট তৈরি করলে আপনি সম্মত হচ্ছেন যে এটি কেবল একটি শিক্ষামূলক ও নিজস্ব রিসার্চ সফটওয়্যার—কোনো বিনিয়োগ পরামর্শ বা নিশ্চিত মুনাফার গ্যারান্টি নয়। সকল বিনিয়োগ সিদ্ধান্ত ও ঝুঁকি সম্পূর্ণ নিজস্ব।{' '}
+            <Link
+              to="/risk-disclosure"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-blue-700 font-semibold underline hover:text-blue-800"
+            >
+              শর্তাবলি ও ঝুঁকি নীতিমালা
+            </Link>
+          </div>
+        )}
+      </div>
+
+      {/* Crisp OR Divider */}
+      <div className="relative flex items-center">
+        <div className="flex-grow border-t border-slate-200" />
+        <span className="shrink-0 mx-3 text-[11px] font-bold tracking-wide text-slate-400">
+          অথবা / OR
+        </span>
+        <div className="flex-grow border-t border-slate-200" />
+      </div>
 
       <form onSubmit={handleSubmit} className="space-y-3.5">
         {mode === 'signup' && (
@@ -393,7 +497,7 @@ export function AuthCard({
 
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || googleLoading}
           className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer"
         >
           {submitting ? (

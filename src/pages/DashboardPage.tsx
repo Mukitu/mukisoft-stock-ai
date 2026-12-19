@@ -220,6 +220,7 @@ export function DashboardPage() {
   const displayName =
     profile?.full_name?.trim() ||
     (typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name.trim() : '') ||
+    (typeof user.user_metadata?.name === 'string' ? user.user_metadata.name.trim() : '') ||
     user.email?.split('@')[0] ||
     'Member';
 

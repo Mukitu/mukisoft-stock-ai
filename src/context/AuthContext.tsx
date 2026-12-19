@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -69,6 +70,8 @@ interface AuthContextValue {
   platformSettings: PlatformSettings;
   loading: boolean;
   profileLoading: boolean;
+  oauthError: string | null;
+  clearOAuthError: () => void;
   isTrialActive: boolean;
   isPaidActive: boolean;
   isAdmin: boolean;
@@ -83,6 +86,7 @@ interface AuthContextValue {
   closeUpgradeModal: () => void;
   signUpWithEmail: (params: SignUpParams) => Promise<AuthActionResult>;
   signInWithEmail: (params: SignInParams) => Promise<AuthActionResult>;
+  signInWithGoogle: () => Promise<AuthActionResult>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -113,7 +117,73 @@ function mapSupabaseAuthError(message: string): string {
   if (lower.includes('rate limit')) {
     return 'অনেকবার চেষ্টা করা হয়েছে। অনুগ্রহ করে কয়েক মিনিট পর আবার চেষ্টা করুন।';
   }
+  if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
+    return 'গুগল লগইন এই মুহূর্তে সক্রিয় নেই। অনুগ্রহ করে ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন অথবা অ্যাডমিনের সাথে যোগাযোগ করুন।';
+  }
+  if (
+    lower.includes('access_denied') ||
+    lower.includes('denied access') ||
+    lower.includes('cancel')
+  ) {
+    return 'গুগল লগইন বাতিল করা হয়েছে। আবার চেষ্টা করতে "Continue with Google" বাটনে ক্লিক করুন।';
+  }
+  if (
+    lower.includes('oauth') ||
+    lower.includes('external code') ||
+    lower.includes('flow_state_expired') ||
+    lower.includes('bad_oauth')
+  ) {
+    return 'গুগল অথেনটিকেশন সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।';
+  }
   return message || 'অ্যাকাউন্ট যাচাই করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।';
+}
+
+function readAndClearOAuthUrlError(): string | null {
+  if (typeof window === 'undefined') return null;
+
+  try {
+    const url = new URL(window.location.href);
+    const searchError = url.searchParams.get('error');
+    const searchErrorCode = url.searchParams.get('error_code');
+    const searchErrorDesc = url.searchParams.get('error_description');
+
+    const rawHash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
+    const hashParams = new URLSearchParams(rawHash);
+    const hashError = hashParams.get('error');
+    const hashErrorCode = hashParams.get('error_code');
+    const hashErrorDesc = hashParams.get('error_description');
+
+    const hasError = Boolean(searchError || searchErrorCode || hashError || hashErrorCode);
+    if (!hasError) return null;
+
+    const combinedMessage = [
+      searchErrorDesc,
+      hashErrorDesc,
+      searchError,
+      hashError,
+      searchErrorCode,
+      hashErrorCode,
+    ]
+      .filter((part): part is string => Boolean(part && part.trim()))
+      .join(' ');
+
+    url.searchParams.delete('error');
+    url.searchParams.delete('error_code');
+    url.searchParams.delete('error_description');
+
+    if (hashError || hashErrorCode || hashErrorDesc) {
+      hashParams.delete('error');
+      hashParams.delete('error_code');
+      hashParams.delete('error_description');
+      const nextHash = hashParams.toString();
+      url.hash = nextHash ? `#${nextHash}` : '';
+    }
+
+    window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+    return mapSupabaseAuthError(combinedMessage.replace(/\+/g, ' '));
+  } catch {
+    return null;
+  }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -124,9 +194,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
   const [loading, setLoading] = useState(true);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [oauthError, setOAuthError] = useState<string | null>(() => readAndClearOAuthUrlError());
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradePromptSymbol, setUpgradePromptSymbol] = useState<string | undefined>(undefined);
+
+  const profileRequestIdRef = useRef(0);
+  const activeProfileLoadUserRef = useRef<string | null>(null);
+  const loadedProfileUserRef = useRef<string | null>(null);
+
+  const clearOAuthError = useCallback(() => {
+    setOAuthError(null);
+  }, []);
 
   const loadPlatformSettings = useCallback(async () => {
     try {
@@ -147,6 +226,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadUserProfile = useCallback(async (userId: string) => {
+    const requestId = ++profileRequestIdRef.current;
+    activeProfileLoadUserRef.current = userId;
     setProfileLoading(true);
     try {
       const fetchOnce = async () =>
@@ -158,28 +239,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       let { data, error } = await fetchOnce();
 
-      // If trigger insert just fired asynchronously right after signup, retry once briefly
-      if (!data && !error) {
-        await new Promise((r) => window.setTimeout(r, 450));
+      // If on_auth_user_created trigger is still committing right after OAuth/email signup, retry briefly
+      const retryDelaysMs = [350, 750, 1250];
+      for (const delayMs of retryDelaysMs) {
+        if (data || error || requestId !== profileRequestIdRef.current) break;
+        await new Promise((r) => window.setTimeout(r, delayMs));
+        if (requestId !== profileRequestIdRef.current) return;
         const retry = await fetchOnce();
         data = retry.data;
         error = retry.error;
       }
 
+      if (requestId !== profileRequestIdRef.current) return;
+
       if (error) {
         console.warn('[MukiSoft Auth] Could not load user_profiles:', error.message);
-        setProfile(null);
+        setProfile((prev) => (prev?.id === userId ? prev : null));
       } else if (data) {
+        loadedProfileUserRef.current = userId;
         setProfile(data as UserProfile);
       } else {
-        setProfile(null);
+        setProfile((prev) => (prev?.id === userId ? prev : null));
       }
 
       await loadPlatformSettings();
     } catch (err) {
+      if (requestId !== profileRequestIdRef.current) return;
       console.warn('[MukiSoft Auth] Profile hydration error:', err);
     } finally {
-      setProfileLoading(false);
+      if (requestId === profileRequestIdRef.current) {
+        activeProfileLoadUserRef.current = null;
+        setProfileLoading(false);
+      }
     }
   }, [loadPlatformSettings]);
 
@@ -195,8 +286,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!active) return;
         setSession(initialSession);
         if (initialSession?.user?.id) {
+          setOAuthError(null);
           await loadUserProfile(initialSession.user.id);
         } else {
+          loadedProfileUserRef.current = null;
           setProfile(null);
         }
       } finally {
@@ -208,14 +301,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
       setSession(nextSession);
-      if (nextSession?.user?.id) {
-        void loadUserProfile(nextSession.user.id);
+
+      const nextUserId = nextSession?.user?.id ?? null;
+      if (nextUserId) {
+        if (event === 'SIGNED_IN') {
+          setOAuthError(null);
+        }
+
+        const shouldLoadProfile =
+          event === 'USER_UPDATED' ||
+          (event === 'SIGNED_IN' &&
+            loadedProfileUserRef.current !== nextUserId &&
+            activeProfileLoadUserRef.current !== nextUserId) ||
+          (event === 'INITIAL_SESSION' &&
+            loadedProfileUserRef.current !== nextUserId &&
+            activeProfileLoadUserRef.current !== nextUserId) ||
+          (event === 'TOKEN_REFRESHED' &&
+            loadedProfileUserRef.current !== nextUserId &&
+            activeProfileLoadUserRef.current !== nextUserId);
+
+        if (shouldLoadProfile) {
+          // Defer outside the auth callback to avoid Supabase JS v2 auth-lock re-entrancy
+          window.setTimeout(() => {
+            if (!active) return;
+            if (
+              event !== 'USER_UPDATED' &&
+              (loadedProfileUserRef.current === nextUserId ||
+                activeProfileLoadUserRef.current === nextUserId)
+            ) {
+              return;
+            }
+            void loadUserProfile(nextUserId);
+          }, 0);
+        }
       } else {
+        profileRequestIdRef.current += 1;
+        activeProfileLoadUserRef.current = null;
+        loadedProfileUserRef.current = null;
         setProfile(null);
-        void loadPlatformSettings();
+        setProfileLoading(false);
+        window.setTimeout(() => {
+          if (!active) return;
+          void loadPlatformSettings();
+        }, 0);
       }
     });
 
@@ -370,10 +501,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [loadUserProfile]
   );
 
+  const signInWithGoogle = useCallback(async (): Promise<AuthActionResult> => {
+    setOAuthError(null);
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin + '/dashboard',
+        },
+      });
+      if (error) {
+        return { error: mapSupabaseAuthError(error.message) };
+      }
+      return { error: null };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      return { error: mapSupabaseAuthError(message) };
+    }
+  }, []);
+
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
+    profileRequestIdRef.current += 1;
+    activeProfileLoadUserRef.current = null;
+    loadedProfileUserRef.current = null;
     setSession(null);
     setProfile(null);
+    setOAuthError(null);
     await loadPlatformSettings();
   }, [loadPlatformSettings]);
 
@@ -402,6 +556,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     platformSettings,
     loading,
     profileLoading,
+    oauthError,
+    clearOAuthError,
     isTrialActive,
     isPaidActive,
     isAdmin,
@@ -416,6 +572,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     closeUpgradeModal,
     signUpWithEmail,
     signInWithEmail,
+    signInWithGoogle,
     signOut,
     refreshProfile,
   };
