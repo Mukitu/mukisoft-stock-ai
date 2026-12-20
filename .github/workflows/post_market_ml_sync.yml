@@ -53,8 +53,8 @@ jobs:
             git commit -m "chore(ml-sync): update post-market DSE/CSE ML snapshots"
             synced=false
             for attempt in 1 2 3; do
-              echo "Sync attempt ${attempt}/3: git pull --rebase origin main before push..."
-              if git pull --rebase -X theirs origin main && git push origin HEAD:main; then
+              echo "Sync attempt ${attempt}/3: git pull --rebase --autostash origin main before push..."
+              if git pull --rebase --autostash -X theirs origin main && git push origin HEAD:main; then
                 synced=true
                 break
               fi
