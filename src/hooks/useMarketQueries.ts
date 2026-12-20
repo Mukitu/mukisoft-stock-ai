@@ -30,7 +30,10 @@ import {
 import { QuotaExceededError } from '../services/quotaService';
 import { useAuth } from '../context/AuthContext';
 
-interface BstSessionClockState {
+export const LIVE_POLL_INTERVAL_MS = 12_000;
+export const LIVE_TOP_PICKS_POLL_INTERVAL_MS = 15_000;
+
+export interface BstSessionClockState {
   isLive: boolean;
   isClosedLock: boolean;
   lockedDate: string;
@@ -45,7 +48,7 @@ function readBstSessionClock(): BstSessionClockState {
   };
 }
 
-function useBstMarketClock(): BstSessionClockState {
+export function useBstMarketClock(): BstSessionClockState {
   const [clock, setClock] = useState<BstSessionClockState>(() => readBstSessionClock());
 
   useEffect(() => {
@@ -66,7 +69,7 @@ function useBstMarketClock(): BstSessionClockState {
       });
     };
 
-    const intervalId = window.setInterval(syncClock, 30_000);
+    const intervalId = window.setInterval(syncClock, 10_000);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') syncClock();
     };
@@ -83,59 +86,66 @@ function useBstMarketClock(): BstSessionClockState {
 }
 
 export function useMarketLive() {
-  const session = getBDMarketSession();
+  const sessionState = useBstMarketClock();
   const queryClient = useQueryClient();
 
   const query = useQuery({
-    queryKey: ['market-live'],
+    queryKey: ['market-live', sessionState.isLive ? 'live' : sessionState.lockedDate],
     queryFn: fetchMarketLive,
     placeholderData: () => readCachedMarketLive() ?? undefined,
-    staleTime: 60_000,
+    staleTime: sessionState.isLive ? 10_000 : 60_000,
     retry: 2,
     retryDelay: 2_500,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: sessionState.isLive,
     refetchInterval: (q) => {
       const current = q.state.data;
       if (!current || current.status === 'offline' || current.dsex === 'সংগ্রহ হচ্ছে...') {
-        return 12_000;
+        return LIVE_POLL_INTERVAL_MS;
       }
-      return session.is_live ? 60_000 : false;
+      return sessionState.isLive ? LIVE_POLL_INTERVAL_MS : false;
     },
   });
 
-  // Simultaneously upgrade DSEX/DS30 with live intraday data from always-awake Render backend
+  // Immediately upgrade DSEX/DS30 with live intraday data on mount / session switch
   useEffect(() => {
     let active = true;
     void fetchLiveMarketFromApi(15_000).then((liveTicker) => {
       if (active && liveTicker && liveTicker.dsex && liveTicker.dsex !== 'সংগ্রহ হচ্ছে...') {
-        queryClient.setQueryData(['market-live'], liveTicker);
+        queryClient.setQueryData(
+          ['market-live', sessionState.isLive ? 'live' : sessionState.lockedDate],
+          liveTicker
+        );
       }
     });
     return () => {
       active = false;
     };
-  }, [queryClient, session.mode]);
+  }, [queryClient, sessionState.isLive, sessionState.lockedDate]);
 
   return query;
 }
 
 export function useTopPicks() {
+  const sessionState = useBstMarketClock();
   const session = getBDMarketSession();
-  const lockedDate = getLockedTradingDateBst();
+  const lockedDate = sessionState.lockedDate;
   const queryClient = useQueryClient();
   const queryKey = ['top-picks', session.mode, lockedDate] as const;
 
   const query = useQuery({
     queryKey,
-    queryFn: () => fetchTopPicks(false),
+    queryFn: () => fetchTopPicks(sessionState.isLive),
     placeholderData: () => readCachedTopPicks() ?? undefined,
-    staleTime: session.is_live ? 120_000 : 10 * 60_000,
-    refetchInterval: session.is_live ? 120_000 : 15 * 60_000,
+    staleTime: sessionState.isLive ? 10_000 : 10 * 60_000,
+    refetchInterval: sessionState.isLive ? LIVE_TOP_PICKS_POLL_INTERVAL_MS : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: sessionState.isLive,
     retry: 1,
     retryDelay: 1_500,
   });
 
-  // Simultaneously upgrade qualifying setups from synchronized backend /api/daily-picks
-  // only when Render has a newer trading_date or a later same-day timestamp with >= picks
+  // Immediately sync qualifying setups from backend /api/daily-picks on mount / mode transition
   useEffect(() => {
     let active = true;
     void fetchLiveTopPicksFromApi(20_000).then((liveResult) => {
@@ -150,7 +160,7 @@ export function useTopPicks() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.mode, lockedDate]);
+  }, [session.mode, lockedDate, sessionState.isLive]);
 
   const refetchLive = async () => {
     const liveResult = await fetchLiveTopPicksFromApi(20_000);
@@ -242,8 +252,10 @@ export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = t
           undefined
         : undefined,
     enabled: enabled && cleanSym.length > 0,
-    staleTime: sessionState.isClosedLock ? Infinity : 60_000,
-    refetchInterval: sessionState.isLive ? 60_000 : false,
+    staleTime: sessionState.isClosedLock ? Infinity : 10_000,
+    refetchInterval: sessionState.isLive ? LIVE_POLL_INTERVAL_MS : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: sessionState.isLive,
     retry: (failureCount, error) => {
       if (
         error instanceof QuotaExceededError ||
@@ -279,7 +291,7 @@ export function useMarketTerminalHistory(
   symbol: string,
   exchange: Exchange,
   enabled = true,
-  is1mActive = false
+  _is1mActive = false
 ) {
   const cleanSym = symbol.trim().toUpperCase();
   const sessionState = useBstMarketClock();
@@ -355,8 +367,10 @@ export function useMarketTerminalHistory(
       return existing && existing.chart_history.length >= 15 ? existing : undefined;
     },
     enabled: enabled && cleanSym.length > 0,
-    staleTime: sessionState.isClosedLock ? Infinity : 60_000,
-    refetchInterval: sessionState.isLive ? (is1mActive ? 60_000 : 120_000) : false,
+    staleTime: sessionState.isClosedLock ? Infinity : 10_000,
+    refetchInterval: sessionState.isLive ? LIVE_POLL_INTERVAL_MS : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: sessionState.isLive,
     retry: (failureCount, error) => {
       if (error instanceof StockNotFoundError || error instanceof DataUnavailableError) {
         return false;

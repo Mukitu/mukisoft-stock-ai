@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Loader2, Lock, RefreshCw, RotateCcw } from 'lucide-react';
 import type { Exchange, TerminalTimeframe } from '../types/market';
-import { useMarketTerminalHistory } from '../hooks/useMarketQueries';
+import { useBstMarketClock, useMarketTerminalHistory } from '../hooks/useMarketQueries';
 import { useFreeQuota } from '../hooks/useFreeQuota';
 import { isSymbolAlreadyUnlocked } from '../services/quotaService';
 import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
 import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
+import { LiveSyncBadge } from '../components/common/LiveSyncBadge';
 import { WatchlistButton } from '../components/watchlist/WatchlistButton';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -15,7 +16,7 @@ import {
 } from '../components/charts/TradingViewTerminal';
 import { buildStructuredBanglaReport, toBanglaDigits } from '../utils/quantConsensus';
 import { buildTimeframeOhlcv } from '../utils/chartTimeframes';
-import { isClosedMarketLockWindow } from '../utils/bdMarketSession';
+import { formatBstTimestamp } from '../utils/bdMarketSession';
 import { LIVE_FEED_WAITING_BN } from '../services/apiClient';
 
 const DEFAULT_MARKET_SYMBOL = 'SQURPHARMA';
@@ -90,14 +91,18 @@ export function MarketTerminalPage() {
     void authorizeSymbolAnalysis(symbol);
   }, [symbol, isSubscribed, quota, canAnalyzeWithoutModal, authorizeSymbolAnalysis]);
 
+  const sessionState = useBstMarketClock();
   const {
     data: analysis,
     isFetching,
     isLiveRefreshing,
     isError,
     error: queryError,
+    dataUpdatedAt,
     refetch,
   } = useMarketTerminalHistory(symbol, exchange, symbol.length > 0, timeframe === '1m');
+
+  const lastUpdatedLabel = dataUpdatedAt ? formatBstTimestamp(new Date(dataUpdatedAt)) : undefined;
 
   const report = analysis ? buildStructuredBanglaReport(analysis) : null;
 
@@ -429,25 +434,16 @@ export function MarketTerminalPage() {
                 {timeframe} · {toBanglaDigits(timeframeOhlcv.length)} ক্যান্ডেল
               </span>
             )}
-            {timeframe === '1m' && (!analysis?.intraday_history || analysis.intraday_history.length < 20) && (
-              <span className="text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
-                OHLC রেঞ্জ ডিস্ট্রিবিউশন ভিউ (রিয়েল-টাইম ২০+ ইন্ট্রাডে টিক জমা হওয়া পর্যন্ত)
-              </span>
-            )}
+            <LiveSyncBadge
+              isLive={sessionState.isLive}
+              isSyncing={isFetching || isLiveRefreshing}
+              isError={isError}
+              isStale={Boolean(analysis?.is_stale)}
+              lastUpdated={lastUpdatedLabel}
+            />
             {analysis?.is_stale && (
               <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
                 সর্বশেষ ক্লোজিং ক্যাশ
-              </span>
-            )}
-            {analysis && !analysis.is_stale && isClosedMarketLockWindow() && (
-              <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
-                ক্লোজিং সেশন লকড
-              </span>
-            )}
-            {isLiveRefreshing && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
-                <RefreshCw className="w-3 h-3 animate-spin" />
-                <span>আপডেট সিঙ্ক হচ্ছে...</span>
               </span>
             )}
             {toggles.sma && <span className="text-amber-600 font-semibold">SMA(20)</span>}
@@ -481,6 +477,22 @@ export function MarketTerminalPage() {
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>আবার চেষ্টা করুন</span>
+            </button>
+          </div>
+        ) : timeframe === '1m' && timeframeOhlcv.length === 0 ? (
+          <div className="py-16 px-4 text-center space-y-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70">
+            <p className="text-sm font-bold text-slate-900">
+              {symbol} ({exchange}) — এখনো লাইভ ১-মিনিট ইন্ট্রাডে টিক জমা হয়নি
+            </p>
+            <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
+              আমরা কখনোই কাল্পনিক বা র‍্যান্ডম ক্যান্ডেল দেখাই না। লাইভ ট্রেডিং সেশন (রবি–বৃহঃ, সকাল ১০:০০–দুপুর ২:৩০ BST) চলাকালে প্রকৃত ১-মিনিট OHLCV টিক এখানে স্বয়ংক্রিয়ভাবে যুক্ত হবে।
+            </p>
+            <button
+              type="button"
+              onClick={() => setTimeframe('1D')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer"
+            >
+              <span>দৈনিক (1D) ক্যান্ডেলস্টিক চার্ট দেখুন</span>
             </button>
           </div>
         ) : (

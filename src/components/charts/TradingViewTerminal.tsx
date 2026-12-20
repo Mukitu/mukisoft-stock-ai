@@ -11,6 +11,7 @@ import {
 import type { OhlcvPoint, TerminalTimeframe } from '../../types/market';
 import { MARKET_TIMEZONE } from '../../config/marketSchedule';
 import { computeProChartIndicators } from '../../utils/quantConsensus';
+import { sanitizeOhlcvBars } from '../../utils/ohlcvValidator';
 
 export interface TerminalIndicatorToggles {
   sma: boolean;
@@ -19,6 +20,11 @@ export interface TerminalIndicatorToggles {
   vol: boolean;
   rsi: boolean;
 }
+
+const BULL_COLOR = '#059669'; // Emerald green (close >= open)
+const BEAR_COLOR = '#DC2626'; // Red (close < open)
+const DEFAULT_VISIBLE_DAILY_BARS = 135;
+const RIGHT_PADDING_BARS = 6;
 
 const DHAKA_CROSSHAIR_FMT = new Intl.DateTimeFormat('en-GB', {
   timeZone: MARKET_TIMEZONE,
@@ -85,6 +91,28 @@ function formatAxisTickMark(time: Time, tickMarkType: TickMarkType): string | nu
   return null;
 }
 
+function applyDefaultVisibleRange(
+  mainChart: IChartApi | null,
+  rsiChart: IChartApi | null,
+  barCount: number,
+  timeframe: TerminalTimeframe
+) {
+  if (!mainChart || barCount <= 0) return;
+
+  if (timeframe === '1D' && barCount > DEFAULT_VISIBLE_DAILY_BARS) {
+    const range = {
+      from: Math.max(0, barCount - DEFAULT_VISIBLE_DAILY_BARS),
+      to: barCount + RIGHT_PADDING_BARS,
+    };
+    mainChart.timeScale().setVisibleLogicalRange(range);
+    rsiChart?.timeScale().setVisibleLogicalRange(range);
+    return;
+  }
+
+  mainChart.timeScale().fitContent();
+  rsiChart?.timeScale().fitContent();
+}
+
 export function TradingViewTerminal({
   ohlcv,
   toggles,
@@ -103,6 +131,8 @@ export function TradingViewTerminal({
 
   const mainChartRef = useRef<IChartApi | null>(null);
   const rsiChartRef = useRef<IChartApi | null>(null);
+  const lastViewKeyRef = useRef<string>('');
+  const lastBarCountRef = useRef<number>(0);
   const seriesRef = useRef<{
     candles?: ISeriesApi<'Candlestick'>;
     volume?: ISeriesApi<'Histogram'>;
@@ -135,9 +165,19 @@ export function TradingViewTerminal({
         timeFormatter: formatCrosshairTime,
       },
       crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: '#CBD5E1' },
+      rightPriceScale: {
+        borderColor: '#CBD5E1',
+        autoScale: true,
+        scaleMargins: {
+          top: 0.08,
+          bottom: toggles.vol ? 0.22 : 0.08,
+        },
+      },
       timeScale: {
         borderColor: '#CBD5E1',
+        rightOffset: RIGHT_PADDING_BARS,
+        barSpacing: 7,
+        minBarSpacing: 2,
         timeVisible: timeframe === '1m',
         secondsVisible: false,
         tickMarkFormatter: formatAxisTickMark,
@@ -145,12 +185,14 @@ export function TradingViewTerminal({
     });
 
     const candles = mainChart.addCandlestickSeries({
-      upColor: '#16A34A',
-      downColor: '#DC2626',
-      borderUpColor: '#16A34A',
-      borderDownColor: '#DC2626',
-      wickUpColor: '#16A34A',
-      wickDownColor: '#DC2626',
+      upColor: BULL_COLOR,
+      downColor: BEAR_COLOR,
+      borderUpColor: BULL_COLOR,
+      borderDownColor: BEAR_COLOR,
+      wickUpColor: BULL_COLOR,
+      wickDownColor: BEAR_COLOR,
+      borderVisible: true,
+      wickVisible: true,
     });
 
     const volume = mainChart.addHistogramSeries({
@@ -158,7 +200,7 @@ export function TradingViewTerminal({
       priceScaleId: '',
       visible: toggles.vol,
     });
-    mainChart.priceScale('').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+    mainChart.priceScale('').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
 
     const sma = mainChart.addLineSeries({
       color: '#D97706',
@@ -203,11 +245,16 @@ export function TradingViewTerminal({
         timeFormatter: formatCrosshairTime,
       },
       rightPriceScale: { borderColor: '#CBD5E1' },
-      timeScale: { visible: false },
+      timeScale: {
+        visible: false,
+        rightOffset: RIGHT_PADDING_BARS,
+        barSpacing: 7,
+        minBarSpacing: 2,
+      },
     });
 
-    const rsi = rsiChart.addLineSeries({ color: '#16A34A', lineWidth: 2, title: 'RSI (14)' });
-    rsi.createPriceLine({ price: 70, color: '#DC2626', lineWidth: 1, lineStyle: 2, title: '70 Overbought' });
+    const rsi = rsiChart.addLineSeries({ color: BULL_COLOR, lineWidth: 2, title: 'RSI (14)' });
+    rsi.createPriceLine({ price: 70, color: BEAR_COLOR, lineWidth: 1, lineStyle: 2, title: '70 Overbought' });
     rsi.createPriceLine({ price: 30, color: '#1D4ED8', lineWidth: 1, lineStyle: 2, title: '30 Oversold' });
 
     const handleRangeSync = (range: ReturnType<ReturnType<IChartApi['timeScale']>['getVisibleLogicalRange']>) => {
@@ -240,6 +287,8 @@ export function TradingViewTerminal({
       mainChartRef.current = null;
       rsiChartRef.current = null;
       seriesRef.current = {};
+      lastViewKeyRef.current = '';
+      lastBarCountRef.current = 0;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -249,31 +298,37 @@ export function TradingViewTerminal({
     mainChartRef.current?.timeScale().applyOptions({
       timeVisible: timeframe === '1m',
       secondsVisible: false,
+      rightOffset: RIGHT_PADDING_BARS,
     });
   }, [timeframe]);
 
-  // Push OHLCV and genuinely calculated 20-period & 14-period indicators into chart series
+  // Push validated OHLCV and calculated indicators into chart series without resetting zoom on live ticks
   useEffect(() => {
     const s = seriesRef.current;
-    if (!s.candles || !ohlcv.length) return;
+    if (!s.candles) return;
 
-    // Deduplicate and sort strictly ascending by timestamp/date for lightweight-charts
-    const byDate = new Map<string, OhlcvPoint>();
-    for (const pt of ohlcv) {
-      if (
-        pt &&
-        pt.date &&
-        Number.isFinite(pt.open) &&
-        Number.isFinite(pt.high) &&
-        Number.isFinite(pt.low) &&
-        Number.isFinite(pt.close) &&
-        pt.close > 0
-      ) {
-        byDate.set(pt.date, pt);
-      }
+    const sorted = sanitizeOhlcvBars(ohlcv, {
+      intraday: timeframe === '1m',
+      filterOutliers: true,
+    });
+
+    if (sorted.length === 0) {
+      s.candles.setData([]);
+      s.volume?.setData([]);
+      s.sma?.setData([]);
+      s.ema?.setData([]);
+      s.bbUpper?.setData([]);
+      s.bbLower?.setData([]);
+      s.rsi?.setData([]);
+      lastBarCountRef.current = 0;
+      return;
     }
-    const sorted = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
-    if (sorted.length === 0) return;
+
+    const viewKey = `${symbol}:${timeframe}`;
+    const isNewView = lastViewKeyRef.current !== viewKey || lastBarCountRef.current === 0;
+    const prevRange = !isNewView
+      ? mainChartRef.current?.timeScale().getVisibleLogicalRange()
+      : null;
 
     const candleData = sorted.map((d) => ({
       time: toChartTime(d.date),
@@ -286,7 +341,7 @@ export function TradingViewTerminal({
     const volumeData = sorted.map((d) => ({
       time: toChartTime(d.date),
       value: d.volume,
-      color: d.close >= d.open ? 'rgba(22, 163, 74, 0.35)' : 'rgba(220, 38, 38, 0.35)',
+      color: d.close >= d.open ? 'rgba(5, 150, 105, 0.35)' : 'rgba(220, 38, 38, 0.35)',
     }));
 
     const inds = computeProChartIndicators(sorted);
@@ -299,17 +354,24 @@ export function TradingViewTerminal({
     s.bbLower?.setData(inds.bbLower.map((p) => ({ time: toChartTime(p.time), value: p.value })));
     s.rsi?.setData(inds.rsi14.map((p) => ({ time: toChartTime(p.time), value: p.value })));
 
-    mainChartRef.current?.timeScale().fitContent();
-    rsiChartRef.current?.timeScale().fitContent();
+    lastViewKeyRef.current = viewKey;
+    lastBarCountRef.current = sorted.length;
 
-    const rafId = window.requestAnimationFrame(() => {
-      mainChartRef.current?.timeScale().fitContent();
-      rsiChartRef.current?.timeScale().fitContent();
-    });
-    return () => window.cancelAnimationFrame(rafId);
+    if (isNewView) {
+      applyDefaultVisibleRange(mainChartRef.current, rsiChartRef.current, sorted.length, timeframe);
+      const rafId = window.requestAnimationFrame(() => {
+        applyDefaultVisibleRange(mainChartRef.current, rsiChartRef.current, sorted.length, timeframe);
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+
+    if (prevRange) {
+      mainChartRef.current?.timeScale().setVisibleLogicalRange(prevRange);
+      rsiChartRef.current?.timeScale().setVisibleLogicalRange(prevRange);
+    }
   }, [ohlcv, timeframe, symbol]);
 
-  // Toggle visibility without destroying series
+  // Toggle visibility without destroying series; adjust main scale margin cleanly for volume
   useEffect(() => {
     const s = seriesRef.current;
     s.sma?.applyOptions({ visible: toggles.sma });
@@ -317,6 +379,13 @@ export function TradingViewTerminal({
     s.bbUpper?.applyOptions({ visible: toggles.bb });
     s.bbLower?.applyOptions({ visible: toggles.bb });
     s.volume?.applyOptions({ visible: toggles.vol });
+    mainChartRef.current?.priceScale('right').applyOptions({
+      autoScale: true,
+      scaleMargins: {
+        top: 0.08,
+        bottom: toggles.vol ? 0.22 : 0.08,
+      },
+    });
 
     if (toggles.rsi) {
       const rafId = window.requestAnimationFrame(() => {
@@ -327,21 +396,30 @@ export function TradingViewTerminal({
         const mainRange = mainChartRef.current?.timeScale().getVisibleLogicalRange();
         if (mainRange) {
           rsiChartRef.current?.timeScale().setVisibleLogicalRange(mainRange);
-        } else {
-          rsiChartRef.current?.timeScale().fitContent();
+        } else if (lastBarCountRef.current > 0) {
+          applyDefaultVisibleRange(
+            mainChartRef.current,
+            rsiChartRef.current,
+            lastBarCountRef.current,
+            timeframe
+          );
         }
       });
       return () => window.cancelAnimationFrame(rafId);
     }
-  }, [toggles]);
+  }, [toggles, timeframe]);
 
-  // Reset zoom on explicit user click
+  // Reset zoom to crisp default visible range on explicit user click
   useEffect(() => {
-    if (resetSignal > 0) {
-      mainChartRef.current?.timeScale().fitContent();
-      rsiChartRef.current?.timeScale().fitContent();
+    if (resetSignal > 0 && lastBarCountRef.current > 0) {
+      applyDefaultVisibleRange(
+        mainChartRef.current,
+        rsiChartRef.current,
+        lastBarCountRef.current,
+        timeframe
+      );
     }
-  }, [resetSignal]);
+  }, [resetSignal, timeframe]);
 
   return (
     <div className="space-y-3">

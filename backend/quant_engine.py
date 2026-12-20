@@ -535,18 +535,29 @@ def normalize_ohlcv_df(df: pd.DataFrame | None) -> pd.DataFrame | None:
     if len(work) == 0:
         return None
 
-    if "open" not in work.columns:
+    has_raw_open = "open" in work.columns
+    has_raw_high = "high" in work.columns
+    has_raw_low = "low" in work.columns
+
+    # If the frame carries explicit OHLC columns, drop corrupted rows with zero/negative values
+    # when valid rows exist (prevents defaulting missing open to close/prev_close and inverting colors).
+    if has_raw_open and has_raw_high and has_raw_low:
+        strict_valid = work[(work["open"] > 0) & (work["high"] > 0) & (work["low"] > 0)]
+        if len(strict_valid) > 0:
+            work = strict_valid.copy()
+
+    if not has_raw_open:
         work["open"] = work["close"]
     else:
         work["open"] = work["open"].where(work["open"] > 0, work["close"])
 
-    if "high" not in work.columns:
+    if not has_raw_high:
         work["high"] = work[["open", "close"]].max(axis=1)
     else:
         work["high"] = work["high"].where(work["high"] > 0, work[["open", "close"]].max(axis=1))
         work["high"] = work[["high", "open", "close"]].max(axis=1)
 
-    if "low" not in work.columns:
+    if not has_raw_low:
         work["low"] = work[["open", "close"]].min(axis=1)
     else:
         work["low"] = work["low"].where(work["low"] > 0, work[["open", "close"]].min(axis=1))
@@ -570,6 +581,39 @@ def normalize_ohlcv_df(df: pd.DataFrame | None) -> pd.DataFrame | None:
             (today - dt.timedelta(days=len(work) - 1 - i)).isoformat()
             for i in range(len(work))
         ]
+
+    # Filter isolated corrupted/split-unadjusted ticks so indicators and auto-scaling stay clean
+    if len(work) >= 7:
+        closes = work["close"].to_numpy(dtype=float)
+        highs = work["high"].to_numpy(dtype=float)
+        lows = work["low"].to_numpy(dtype=float)
+        keep_mask = np.ones(len(work), dtype=bool)
+        for i in range(len(work)):
+            if lows[i] > 0 and (highs[i] / lows[i]) > 3.0:
+                keep_mask[i] = False
+                continue
+            lo_idx = max(0, i - 4)
+            hi_idx = min(len(work), i + 5)
+            neighbors = [closes[j] for j in range(lo_idx, hi_idx) if j != i]
+            if not neighbors:
+                continue
+            local_med = float(np.median(neighbors))
+            if local_med > 0:
+                if highs[i] > local_med * 2.2 and closes[i] < local_med * 1.4:
+                    keep_mask[i] = False
+                    continue
+                if lows[i] < local_med * 0.45 and closes[i] > local_med * 0.7:
+                    keep_mask[i] = False
+                    continue
+                if 0 < i < len(work) - 1:
+                    prev_c, next_c = closes[i - 1], closes[i + 1]
+                    pair_ratio = max(prev_c, next_c) / max(min(prev_c, next_c), 1e-6)
+                    if pair_ratio <= 1.35:
+                        pair_med = (prev_c + next_c) / 2.0
+                        if closes[i] > pair_med * 2.5 or closes[i] < pair_med * 0.4:
+                            keep_mask[i] = False
+        if np.any(keep_mask):
+            work = work.loc[keep_mask].reset_index(drop=True)
 
     return work[["date", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
 

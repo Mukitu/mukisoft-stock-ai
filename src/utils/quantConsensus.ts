@@ -10,6 +10,8 @@ import type {
   TopPick,
 } from '../types/market';
 
+import { sanitizeOhlcvBars } from './ohlcvValidator';
+
 export const STRONG_BUY_BADGE_BN =
   'কোয়ান্টিটেটিভ স্কোর: Strong Bullish Momentum';
 export const MIN_STRONG_BUY_VOTES = 14;
@@ -174,22 +176,11 @@ export function computeProChartIndicators(ohlcv: OhlcvPoint[]): ChartIndicatorSe
   return { sma20, ema20, bbUpper, bbLower, rsi14 };
 }
 
-function normalizeOhlcvSeries(rawSeries: Partial<OhlcvPoint>[] | undefined): OhlcvPoint[] {
-  return (rawSeries || [])
-    .map((pt, idx, arr) => {
-      const close = Number(pt.close || 0);
-      const prevClose = idx > 0 ? Number(arr[idx - 1].close || close) : close;
-      const open = Number(pt.open || prevClose);
-      const high = Number(pt.high || Math.max(open, close));
-      const low = Number(pt.low || Math.min(open, close));
-      const volume = Number(pt.volume || 0);
-      const rawDate = String(pt.date || '').trim();
-      const isoDate = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?([+-]\d{2}:\d{2}|Z)?)?$/.test(rawDate)
-        ? rawDate
-        : new Date(Date.now() - (arr.length - idx) * 86_400_000).toISOString().slice(0, 10);
-      return { date: isoDate, open, high, low, close, volume };
-    })
-    .filter((pt) => pt.close > 0);
+function normalizeOhlcvSeries(
+  rawSeries: Partial<OhlcvPoint>[] | undefined,
+  intraday = false
+): OhlcvPoint[] {
+  return sanitizeOhlcvBars(rawSeries, { intraday, filterOutliers: true });
 }
 
 /**
@@ -201,9 +192,9 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
   const exchange: Exchange = raw.exchange === 'CSE' ? 'CSE' : fallbackExchange;
   const price = Number(raw.current_price || 0);
 
-  const history = normalizeOhlcvSeries(raw.chart_history);
+  const history = normalizeOhlcvSeries(raw.chart_history, false);
   const intradayHistory = Array.isArray(raw.intraday_history)
-    ? normalizeOhlcvSeries(raw.intraday_history)
+    ? normalizeOhlcvSeries(raw.intraday_history, true)
     : undefined;
 
   // If the backend already provided unified 20-indicator consensus, trust it directly

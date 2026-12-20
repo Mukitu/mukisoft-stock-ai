@@ -27,7 +27,7 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useWatchlist } from '../context/WatchlistContext';
-import { useTopPicks } from '../hooks/useMarketQueries';
+import { useBstMarketClock, useTopPicks } from '../hooks/useMarketQueries';
 import { MARKET_SCHEDULE_LABELS, MARKET_TIMEZONE } from '../config/marketSchedule';
 import {
   LIVE_FEED_WAITING_BN,
@@ -35,6 +35,7 @@ import {
   type WatchlistSnapshotMetrics,
 } from '../services/apiClient';
 import { findSectorBySymbol } from '../data/symbolCatalog';
+import { LiveSyncBadge } from '../components/common/LiveSyncBadge';
 import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
 import { StockSearchAutocomplete } from '../components/common/StockSearchAutocomplete';
 import { WatchlistButton } from '../components/watchlist/WatchlistButton';
@@ -103,7 +104,13 @@ export function DashboardPage() {
     refreshWatchlist,
   } = useWatchlist();
 
-  const { data: picksData, isFetching: picksFetching, refetch: refetchPicks } = useTopPicks();
+  const sessionState = useBstMarketClock();
+  const {
+    data: picksData,
+    isFetching: picksFetching,
+    isError: picksError,
+    refetch: refetchPicks,
+  } = useTopPicks();
   const picks = picksData?.picks || [];
 
   const [newTickerInput, setNewTickerInput] = useState('');
@@ -178,12 +185,14 @@ export function DashboardPage() {
       return;
     }
     let active = true;
-    setMetricsLoading(true);
-
     const loadAllMetrics = async () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Object.keys(metricsByTicker).length === 0) {
+        setMetricsLoading(true);
+      }
       const results = await Promise.all(
         watchlistItems.map((item) =>
-          resolveWatchlistTickerMetrics(item.ticker, picks, true)
+          resolveWatchlistTickerMetrics(item.ticker, picks, true, sessionState.isLive)
         )
       );
       if (!active) return;
@@ -196,11 +205,17 @@ export function DashboardPage() {
     };
 
     void loadAllMetrics();
+    const intervalId = sessionState.isLive
+      ? window.setInterval(() => {
+          void loadAllMetrics();
+        }, 15_000)
+      : undefined;
     return () => {
       active = false;
+      if (intervalId !== undefined) window.clearInterval(intervalId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, watchlistTickersKey, picks.length]);
+  }, [user?.id, watchlistTickersKey, picksData?.generated_at_bst, sessionState.isLive]);
 
   if (loading) {
     return (
@@ -287,6 +302,13 @@ export function DashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start md:self-center">
+          <LiveSyncBadge
+            isLive={sessionState.isLive}
+            isSyncing={picksFetching || metricsLoading}
+            isError={picksError}
+            isStale={picksData?.source === 'unavailable'}
+            lastUpdated={picksData?.generated_at_bst}
+          />
           {isAdminOrSuperAdmin && (
             <Link
               to="/admin"

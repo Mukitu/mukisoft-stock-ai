@@ -2285,7 +2285,7 @@ async def _fetch_dynamic_ohlcv_with_status(
     if cached_meta is not None and live_quote is not None:
         cached_df, cached_label, cached_ts = cached_meta
         if session["is_live"]:
-            max_age_sec = 180
+            max_age_sec = 12
         elif session.get("mode") == "WEEKEND":
             max_age_sec = 259_200
         else:
@@ -2516,7 +2516,7 @@ async def fetch_and_analyze_stock(
     if is_closed_lock and not is_stale and float(result.get("current_price") or 0.0) > 0:
         _save_session_locked_analysis(exchange, symbol, locked_date, result)
     cache_entry = {**result, "_cached_ts": time.time()}
-    cache_ttl = 60 if is_stale else (180 if session["is_live"] else 3600)
+    cache_ttl = 60 if is_stale else (12 if session["is_live"] else 3600)
     cache_set(cache_key, cache_entry, ttl_seconds=cache_ttl)
     return result
 

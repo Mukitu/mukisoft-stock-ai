@@ -981,12 +981,20 @@ export async function fetchLiveMarketFromApi(timeoutMs = API_TIMEOUT_MS): Promis
 export async function fetchMarketLive(): Promise<MarketLiveTicker> {
   const session = getBDMarketSession();
 
+  // During live trading hours, hit /api/market-live FIRST for real-time DSEX/DS30 updates
+  if (session.is_live) {
+    const liveTicker = await fetchLiveMarketFromApi(12_000);
+    if (liveTicker) {
+      return liveTicker;
+    }
+  }
+
   // 1. Instant edge hydration from /assets/market_snapshot.json (~10ms on Vercel CDN)
   const snap = await loadMarketSnapshot();
   if (snap && snap.indices.dsex) {
     const snapTicker: MarketLiveTicker = {
       status: 'live',
-      is_stale: false,
+      is_stale: session.is_live,
       dsex: snap.indices.dsex,
       ds30: snap.indices.ds30 || '—',
       updated: snap.generated_at_bst || session.bd_time,
@@ -1067,7 +1075,10 @@ export function shouldAdoptLiveTopPicks(
   if (currentDate && liveDate) {
     if (liveDate > currentDate) return true;
     if (liveDate < currentDate) return false;
-    // Never let a partial Render cache overwrite a fuller Edge Snapshot on the same trading date
+    if (getBDMarketSession().is_live && liveResult.source === 'live_api') {
+      return liveTs >= currentTs;
+    }
+    // Never let a partial Render cache overwrite a fuller Edge Snapshot on the same trading date when closed
     if (liveResult.picks.length < currentData.picks.length) return false;
     if (liveResult.picks.length > currentData.picks.length) {
       return liveTs >= currentTs || currentData.source !== 'daily_snapshot';
@@ -1633,10 +1644,51 @@ export interface WatchlistSnapshotMetrics {
 export async function resolveWatchlistTickerMetrics(
   ticker: string,
   livePicks: TopPick[] = [],
-  fetchLiveIfMissing = true
+  fetchLiveIfMissing = true,
+  isLiveSession = false
 ): Promise<WatchlistSnapshotMetrics> {
   const cleanSym = ticker.trim().toUpperCase();
   const matchedPick = livePicks.find((p) => p.symbol.toUpperCase() === cleanSym);
+
+  // During live trading hours, prefer live API quote/analysis over static post-market cache
+  if (isLiveSession) {
+    if (fetchLiveIfMissing) {
+      try {
+        const live = await fetchMarketTerminalHistory(cleanSym, matchedPick?.exchange || 'DSE');
+        return {
+          symbol: cleanSym,
+          exchange: live.exchange,
+          price: live.current_price,
+          change_pct: live.change_pct,
+          rsi: live.rsi,
+          s1: live.support_resistance?.s1 ?? live.stop_loss,
+          r1: live.support_resistance?.r1 ?? live.target_price,
+          signal: live.signal,
+          bull_votes: live.bull_votes,
+          total_votes: live.total_votes,
+          source: 'live_api',
+        };
+      } catch {
+        // Fall through to matchedPick / edge cache
+      }
+    }
+    if (matchedPick) {
+      return {
+        symbol: cleanSym,
+        exchange: matchedPick.exchange,
+        price: matchedPick.price,
+        change_pct: matchedPick.change_pct,
+        rsi: matchedPick.rsi,
+        s1: matchedPick.stop_loss,
+        r1: matchedPick.target_price,
+        signal: matchedPick.signal,
+        bull_votes: matchedPick.bull_votes,
+        total_votes: matchedPick.total_votes ?? 20,
+        source: 'daily_picks',
+      };
+    }
+  }
+
   const mlCache = await loadMlAnalysisCache();
   const rawCached =
     mlCache?.analyses?.[`DSE:${cleanSym}`] || mlCache?.analyses?.[`CSE:${cleanSym}`];

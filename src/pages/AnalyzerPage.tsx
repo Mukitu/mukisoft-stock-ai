@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Check, ExternalLink, FileUp, Lock, RefreshCw, Trash2, TrendingUp } from 'lucide-react';
 import type { Exchange, ManualStockPayload, StockAnalysis, TopPick } from '../types/market';
 import {
+  useBstMarketClock,
   useDocumentAnalysisMutation,
   useManualAnalysisMutation,
   useStockAnalysis,
@@ -13,6 +14,7 @@ import { useFreeQuota } from '../hooks/useFreeQuota';
 import { PriceMovementChart } from '../components/charts/PriceMovementChart';
 import { BanglaReportCard } from '../components/common/BanglaReportCard';
 import { FreeQuotaBanner } from '../components/common/FreeQuotaBanner';
+import { LiveSyncBadge } from '../components/common/LiveSyncBadge';
 import { ReportExportFooter, ReportExportHeader } from '../components/common/ReportExportChrome';
 import { ReportExportMenu } from '../components/common/ReportExportMenu';
 import { SelfRiskDisclaimerBanner } from '../components/common/SelfRiskDisclaimerBanner';
@@ -29,7 +31,7 @@ import {
   getEdgeCachedStockAnalysisSync,
 } from '../services/apiClient';
 import { QuotaExceededError } from '../services/quotaService';
-import { getBDMarketSession, isClosedMarketLockWindow } from '../utils/bdMarketSession';
+import { formatBstTimestamp } from '../utils/bdMarketSession';
 import {
   formatStrongBuyConsensusLine,
   resolvePivotMetrics,
@@ -235,6 +237,7 @@ export function AnalyzerPage() {
     !quotaBlocked &&
     (isSubscribed || authorizedKey === currentQueryKey);
 
+  const sessionState = useBstMarketClock();
   const {
     data: liveAnalysis,
     isFetching,
@@ -242,8 +245,10 @@ export function AnalyzerPage() {
     isError,
     error: queryError,
     failureCount,
+    dataUpdatedAt,
     refetch,
   } = useStockAnalysis(activeQuery.symbol, activeQuery.exchange, canRunLiveQuery);
+  const lastUpdatedLabel = dataUpdatedAt ? formatBstTimestamp(new Date(dataUpdatedAt)) : undefined;
   const manualMutation = useManualAnalysisMutation();
   const docMutation = useDocumentAnalysisMutation();
 
@@ -261,16 +266,17 @@ export function AnalyzerPage() {
 
   const isQuotaBlocked = !isSubscribed && (quotaBlocked || queryError instanceof QuotaExceededError);
   const isPickBuyMode = searchParams.get('pick') === 'buy';
-  const sessionInfo = getBDMarketSession();
   const matchedPick: TopPick | undefined = picksData?.picks?.find(
     (p) =>
       p.symbol === activeQuery.symbol &&
       (p.exchange === activeQuery.exchange || isPickBuyMode)
   );
+  // Keep locked closing snapshots synchronized with Daily Pick cards,
+  // while allowing live /api/analyze ticks to drive real-time LTP/R1/S1/consensus during trading hours.
   const shouldSyncWithDailyPick =
     Boolean(matchedPick) &&
     !overrideAnalysis &&
-    (isPickBuyMode || !sessionInfo.is_live || picksData?.source === 'live_api');
+    !sessionState.isLive;
 
   const [edgePickAnalysis, setEdgePickAnalysis] = useState<StockAnalysis | undefined>(() =>
     activeQuery.symbol
@@ -1120,20 +1126,16 @@ export function AnalyzerPage() {
               <span>
                 উৎস: <strong className="text-slate-800">{currentAnalysis.data_source}</strong>
               </span>
+              <LiveSyncBadge
+                isLive={sessionState.isLive}
+                isSyncing={isFetching || isLiveRefreshing}
+                isError={isError}
+                isStale={Boolean(currentAnalysis.is_stale)}
+                lastUpdated={lastUpdatedLabel}
+              />
               {currentAnalysis.is_stale && (
                 <span className="inline-flex items-center text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
                   সর্বশেষ ক্লোজিং/ক্যাশ ব্যাকআপ
-                </span>
-              )}
-              {!currentAnalysis.is_stale && isClosedMarketLockWindow() && (
-                <span className="inline-flex items-center text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
-                  ক্লোজিং সেশন লকড (সকাল ১০টা BST পর্যন্ত)
-                </span>
-              )}
-              {isLiveRefreshing && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">
-                  <RefreshCw className="w-3 h-3 animate-spin" />
-                  <span>লাইভ আপডেট সিঙ্ক হচ্ছে...</span>
                 </span>
               )}
             </div>
