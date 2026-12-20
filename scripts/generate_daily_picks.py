@@ -420,7 +420,9 @@ def fetch_dse_legacy_board() -> dict[str, dict[str, Any]]:
             vol = _parse_float(cells[10]) if len(cells) > 10 else 0.0
             ycp_val = ycp if ycp > 0 else price
             board[sym] = {
-                "open": ycp_val,
+                "open": 0.0,
+                "open_is_real": False,
+                "synthetic_ohlc": True,
                 "high": max(high_p, price),
                 "low": min(low_p, price) if low_p > 0 else price,
                 "close": price,
@@ -591,12 +593,16 @@ def fetch_dse_live_json_board() -> dict[str, dict[str, Any]]:
         if price <= 0:
             continue
         ycp_val = ycp if ycp > 0 else price
-        open_p = _parse_float(rec.get("open")) or ycp_val
+        raw_open = _parse_float(rec.get("open"))
+        open_is_real = raw_open > 0
+        open_p = raw_open if open_is_real else ycp_val
         high_p = _parse_float(rec.get("high")) or max(open_p, price)
         low_p = _parse_float(rec.get("low")) or min(open_p, price)
         vol = _parse_float(rec.get("volume"))
         board[sym] = {
             "open": open_p,
+            "open_is_real": open_is_real,
+            "synthetic_ohlc": not open_is_real,
             "high": max(high_p, open_p, price),
             "low": min(low_p, open_p, price) if low_p > 0 else min(open_p, price),
             "close": price,
@@ -686,6 +692,8 @@ def fetch_dse_company_ssr_data(symbol: str) -> tuple[dict[str, Any] | None, pd.D
     final_open = open_p if open_p > 0 else ycp
     quote_dict = {
         "open": final_open,
+        "open_is_real": open_p > 0,
+        "synthetic_ohlc": open_p <= 0,
         "high": max(high_p, final_open, final_close),
         "low": min(low_p, final_open, final_close) if low_p > 0 else min(final_open, final_close),
         "close": final_close,
@@ -725,6 +733,15 @@ def _analyze_single_symbol(
     if ssr_quote and ssr_quote.get("close", 0) > 0:
         if not quote or (quote.get("volume", 0) <= 0 and ssr_quote.get("volume", 0) > 0):
             quote = ssr_quote
+        elif ssr_quote.get("open_is_real") and not quote.get("open_is_real"):
+            quote = {
+                **quote,
+                "open": ssr_quote["open"],
+                "open_is_real": True,
+                "synthetic_ohlc": False,
+                "high": max(quote.get("high", 0), ssr_quote.get("high", 0), quote["close"]),
+                "low": min([x for x in (quote.get("low", 0), ssr_quote.get("low", 0), quote["close"]) if x > 0]),
+            }
 
     # 2. Secondary: bdshare historical OHLCV if SSR page lacked multi-session bars
     if hist_df is None:
@@ -824,16 +841,25 @@ def build_post_market_snapshots() -> int:
             ycp = ycp_raw or ltp
             if ltp <= 0:
                 continue
-            opn = _parse_float(row.get("open")) or ycp or ltp
+            raw_open = _parse_float(row.get("open"))
+            open_is_real = raw_open > 0
+            opn = raw_open if open_is_real else (ycp or ltp)
             vol = _parse_float(row.get("volume"))
             prev_entry = board_map.get(sym)
-            # Prefer bdshare row when it carries real volume & OHLC range
+            # Prefer bdshare row when it carries real volume & OHLC range, while preserving any real open
             if prev_entry and prev_entry.get("volume", 0) > 0 and vol <= 0:
                 continue
+            kept_open = opn
+            kept_open_is_real = open_is_real
+            if prev_entry and prev_entry.get("open_is_real") and not open_is_real:
+                kept_open = prev_entry["open"]
+                kept_open_is_real = True
             board_map[sym] = {
-                "open": opn,
-                "high": max(_parse_float(row.get("high")), opn, ltp),
-                "low": min(_parse_float(row.get("low")) or ltp, opn, ltp),
+                "open": kept_open,
+                "open_is_real": kept_open_is_real,
+                "synthetic_ohlc": not kept_open_is_real,
+                "high": max(_parse_float(row.get("high")), kept_open, ltp),
+                "low": min(_parse_float(row.get("low")) or ltp, kept_open, ltp),
                 "close": ltp,
                 "ycp": ycp,
                 "volume": vol,
@@ -855,6 +881,7 @@ def build_post_market_snapshots() -> int:
         live_df = pd.DataFrame([
             {
                 "symbol": sym,
+                "open": q["open"] if q.get("open_is_real") else 0.0,
                 "ltp": q["close"],
                 "high": q["high"],
                 "low": q["low"],

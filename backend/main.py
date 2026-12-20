@@ -1399,7 +1399,9 @@ def _board_df_to_lookup_map(board_df: pd.DataFrame | None) -> dict[str, dict[str
         if price <= 0:
             continue
         ycp_val = ycp if ycp > 0 else price
-        open_p = _parse_float(row.get("open")) or ycp_val
+        raw_open = _parse_float(row.get("open"))
+        open_is_real = raw_open > 0
+        open_p = raw_open if open_is_real else ycp_val
         high_p = _parse_float(row.get("high")) or max(open_p, price)
         low_p = _parse_float(row.get("low")) or min(open_p, price)
         vol = _parse_float(row.get("volume"))
@@ -1412,6 +1414,8 @@ def _board_df_to_lookup_map(board_df: pd.DataFrame | None) -> dict[str, dict[str
             "date": today_iso,
             "ltp": price,
             "open": open_p,
+            "open_is_real": open_is_real,
+            "synthetic_ohlc": not open_is_real,
             "high": max(high_p, open_p, price),
             "low": min(low_p, open_p, price) if low_p > 0 else min(open_p, price),
             "close": price,
@@ -1498,13 +1502,15 @@ async def scrape_dse_latest_board() -> pd.DataFrame | None:
                         if price <= 0:
                             continue
                         ycp_val = ycp if ycp > 0 else price
+                        open_p = _parse_float(rec.get("open"))
                         high_p = _parse_float(rec.get("high")) or max(price, ycp_val)
                         low_p = _parse_float(rec.get("low")) or min(price, ycp_val)
                         rows_api.append({
                             "symbol": sym,
                             "ltp": price,
-                            "high": max(high_p, price),
-                            "low": min(low_p, price) if low_p > 0 else min(price, ycp_val),
+                            "open": open_p,
+                            "high": max(high_p, price, open_p) if open_p > 0 else max(high_p, price),
+                            "low": min([x for x in (low_p, price, open_p) if x > 0]) if open_p > 0 else (min(low_p, price) if low_p > 0 else min(price, ycp_val)),
                             "close": close_p if close_p > 0 else price,
                             "ycp": ycp_val,
                             "value": _parse_float(rec.get("value")),
@@ -1541,6 +1547,7 @@ async def scrape_dse_latest_board() -> pd.DataFrame | None:
                     rows_new.append({
                         "symbol": clean_sym,
                         "ltp": price,
+                        "open": 0.0,
                         "high": max(price, ycp),
                         "low": min(price, ycp),
                         "close": price,
@@ -1586,6 +1593,7 @@ async def scrape_dse_latest_board() -> pd.DataFrame | None:
                 rows_out.append({
                     "symbol": sym,
                     "ltp": price,
+                    "open": 0.0,
                     "high": max(high_p, price),
                     "low": min(low_p, price) if low_p > 0 else price,
                     "close": close_p if close_p > 0 else price,
@@ -1649,12 +1657,16 @@ def _extract_quote_from_board(board_df: pd.DataFrame | None, symbol: str) -> dic
     price = ltp if ltp > 0 else (close_p if close_p > 0 else ycp)
     if price <= 0:
         return None
-    open_p = _parse_float(row.get("open")) or ycp or price
+    raw_open = _parse_float(row.get("open"))
+    open_is_real = raw_open > 0
+    open_p = raw_open if open_is_real else (ycp or price)
     high_p = _parse_float(row.get("high")) or max(open_p, price)
     low_p = _parse_float(row.get("low")) or min(open_p, price)
     vol = _parse_float(row.get("volume"))
     return {
         "open": open_p,
+        "open_is_real": open_is_real,
+        "synthetic_ohlc": not open_is_real,
         "high": max(high_p, open_p, price),
         "low": min(low_p, open_p, price) if low_p > 0 else min(open_p, price),
         "close": price,
@@ -1954,12 +1966,20 @@ async def refresh_warm_symbol_lookup(force: bool = False) -> dict[str, int]:
 
     scraped_map = _board_df_to_lookup_map(scraped_dse_df) if isinstance(scraped_dse_df, pd.DataFrame) else {}
     bd_map = _board_df_to_lookup_map(bd_df) if isinstance(bd_df, pd.DataFrame) else {}
-    # Merge dsebd.org full ticker tape + bdshare real-volume board so 100% of DSE tickers are present
+    # Merge dsebd.org full ticker tape + bdshare real-volume board while preserving real session open
     dse_map: dict[str, dict[str, Any]] = {**scraped_map, **bd_map}
     for sym, scraped_q in scraped_map.items():
         bd_q = bd_map.get(sym)
-        if bd_q and _parse_float(bd_q.get("volume")) <= 0 and _parse_float(scraped_q.get("volume")) > 0:
+        if not bd_q:
+            continue
+        if _parse_float(bd_q.get("volume")) <= 0 and _parse_float(scraped_q.get("volume")) > 0:
             dse_map[sym] = scraped_q
+        elif scraped_q.get("open_is_real") and not bd_q.get("open_is_real"):
+            merged_q = dict(dse_map[sym])
+            merged_q["open"] = scraped_q["open"]
+            merged_q["open_is_real"] = True
+            merged_q["synthetic_ohlc"] = False
+            dse_map[sym] = merged_q
     session = get_bd_market_session()
     board_ttl = 180 if session["is_live"] else 900
     if isinstance(bd_df, pd.DataFrame) and len(bd_df) > 0:
@@ -2117,6 +2137,8 @@ async def scrape_new_dse_company_data(
             {
                 "date": quote_date,
                 "open": final_open,
+                "open_is_real": open_p > 0,
+                "synthetic_ohlc": open_p <= 0,
                 "high": final_high,
                 "low": final_low,
                 "close": final_close,
@@ -2416,6 +2438,8 @@ async def _fetch_dynamic_ohlcv_with_status(
             "date": str(live_quote.get("date") or fallback_date)[:10],
             "ltp": _parse_float(live_quote.get("close") or live_quote.get("ltp")),
             "open": _parse_float(live_quote.get("open")),
+            "open_is_real": bool(live_quote.get("open_is_real")) if "open_is_real" in live_quote else (_parse_float(live_quote.get("open")) > 0 and not bool(live_quote.get("synthetic_ohlc"))),
+            "synthetic_ohlc": bool(live_quote.get("synthetic_ohlc")),
             "high": _parse_float(live_quote.get("high")),
             "low": _parse_float(live_quote.get("low")),
             "close": _parse_float(live_quote.get("close") or live_quote.get("ltp")),

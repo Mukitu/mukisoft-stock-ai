@@ -644,13 +644,20 @@ def merge_quote_into_ohlcv_df(
 
     ycp = parse_ohlcv_float(quote.get("ycp")) or close_p
     raw_open = parse_ohlcv_float(quote.get("open"))
-    open_p = raw_open or ycp or close_p
+    is_synthetic_ohlc = bool(quote.get("synthetic_ohlc"))
+    open_is_real = (
+        bool(quote.get("open_is_real"))
+        if "open_is_real" in quote
+        else (raw_open > 0 and not is_synthetic_ohlc)
+    )
+    open_p = raw_open if (raw_open > 0 and open_is_real) else (ycp or close_p)
     raw_high = parse_ohlcv_float(quote.get("high"))
     raw_low = parse_ohlcv_float(quote.get("low"))
-    high_p = max(raw_high, open_p, close_p)
-    low_p = min(raw_low, open_p, close_p) if raw_low > 0 else min(open_p, close_p)
+    high_p = max(raw_high, open_p, close_p) if open_is_real else max(raw_high, close_p)
+    low_cands_new = [x for x in (raw_low, open_p, close_p) if x > 0]
+    low_cands_patch = [x for x in (raw_low, close_p) if x > 0]
+    low_p = min(low_cands_new) if open_is_real else (min(low_cands_patch) if low_cands_patch else close_p)
     vol = max(0.0, parse_ohlcv_float(quote.get("volume")))
-    is_synthetic_ohlc = bool(quote.get("synthetic_ohlc"))
 
     default_quote_date = get_bst_now().date().isoformat() if is_live else effective_locked_date
     quote_date = str(quote.get("date") or default_quote_date)[:10]
@@ -671,7 +678,11 @@ def merge_quote_into_ohlcv_df(
     is_identical_closing_bar = (
         abs(close_p - last_close) <= 1e-6
         and (vol <= 0 or abs(vol - last_vol) <= 1e-6)
-        and (is_synthetic_ohlc or (abs(open_p - last_open) <= 1e-6 and abs(high_p - last_high) <= 1e-6 and abs(low_p - last_low) <= 1e-6))
+        and (
+            is_synthetic_ohlc
+            or not open_is_real
+            or (abs(open_p - last_open) <= 1e-6 and abs(high_p - last_high) <= 1e-6 and abs(low_p - last_low) <= 1e-6)
+        )
     )
 
     if quote_date > last_date:
@@ -686,22 +697,23 @@ def merge_quote_into_ohlcv_df(
         else:
             work.iloc[-1, work.columns.get_loc("close")] = close_p
     elif quote_date == last_date:
-        if raw_open > 0 and not is_synthetic_ohlc:
+        # NEVER overwrite an existing valid session open with ltp or prevClose/ycp.
+        # Only populate open when the existing bar has no valid open (<= 0).
+        if last_open <= 0 and raw_open > 0:
             work.iloc[-1, work.columns.get_loc("open")] = open_p
-        work.iloc[-1, work.columns.get_loc("high")] = max(last_high, high_p, close_p)
-        work.iloc[-1, work.columns.get_loc("low")] = (
-            min(last_low, low_p, close_p) if last_low > 0 else min(low_p, close_p)
-        )
+        effective_open = float(work.iloc[-1]["open"])
+        work.iloc[-1, work.columns.get_loc("high")] = max(last_high, raw_high, effective_open, close_p)
+        low_candidates = [x for x in (last_low, raw_low, effective_open, close_p) if x > 0]
+        work.iloc[-1, work.columns.get_loc("low")] = min(low_candidates) if low_candidates else close_p
         work.iloc[-1, work.columns.get_loc("close")] = close_p
         if vol > 0:
             work.iloc[-1, work.columns.get_loc("volume")] = vol
     else:
-        # Update the latest bar only with richer closing bounds (never overwrite real highs/lows with synthetic bounds)
+        # Update the latest bar only with richer closing bounds (never overwrite real open/highs/lows)
         work.iloc[-1, work.columns.get_loc("close")] = close_p
-        work.iloc[-1, work.columns.get_loc("high")] = max(last_high, high_p, close_p)
-        work.iloc[-1, work.columns.get_loc("low")] = (
-            min(last_low, low_p, close_p) if last_low > 0 else min(low_p, close_p)
-        )
+        work.iloc[-1, work.columns.get_loc("high")] = max(last_high, raw_high, close_p)
+        low_candidates = [x for x in (last_low, raw_low, close_p) if x > 0]
+        work.iloc[-1, work.columns.get_loc("low")] = min(low_candidates) if low_candidates else close_p
         if vol > 0:
             work.iloc[-1, work.columns.get_loc("volume")] = vol
 
