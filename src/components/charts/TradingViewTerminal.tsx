@@ -55,13 +55,14 @@ const BUSINESS_DAY_CROSSHAIR_FMT = new Intl.DateTimeFormat('en-GB', {
   year: '2-digit',
 });
 
-function toChartTime(dateStr: string): Time {
-  if (dateStr.includes('T')) {
+function toChartTime(dateStr: string, isIntraday: boolean): Time {
+  if (isIntraday && dateStr.includes('T')) {
     const ms = Date.parse(dateStr);
     if (Number.isFinite(ms)) {
       return Math.floor(ms / 1000) as Time;
     }
   }
+  // Strictly use business-day YYYY-MM-DD strings for 1D and 1W (no timezone-shifted Unix epochs)
   return dateStr.slice(0, 10) as Time;
 }
 
@@ -102,7 +103,7 @@ function applyDefaultVisibleRange(
   if (timeframe === '1D' && barCount > DEFAULT_VISIBLE_DAILY_BARS) {
     const range = {
       from: Math.max(0, barCount - DEFAULT_VISIBLE_DAILY_BARS),
-      to: barCount + RIGHT_PADDING_BARS,
+      to: barCount - 1 + RIGHT_PADDING_BARS,
     };
     mainChart.timeScale().setVisibleLogicalRange(range);
     rsiChart?.timeScale().setVisibleLogicalRange(range);
@@ -178,6 +179,8 @@ export function TradingViewTerminal({
         rightOffset: RIGHT_PADDING_BARS,
         barSpacing: 7,
         minBarSpacing: 2,
+        fixLeftEdge: true,
+        lockVisibleTimeRangeOnResize: true,
         timeVisible: timeframe === '1m',
         secondsVisible: false,
         tickMarkFormatter: formatAxisTickMark,
@@ -250,6 +253,8 @@ export function TradingViewTerminal({
         rightOffset: RIGHT_PADDING_BARS,
         barSpacing: 7,
         minBarSpacing: 2,
+        fixLeftEdge: true,
+        lockVisibleTimeRangeOnResize: true,
       },
     });
 
@@ -307,9 +312,23 @@ export function TradingViewTerminal({
     const s = seriesRef.current;
     if (!s.candles) return;
 
-    const sorted = sanitizeOhlcvBars(ohlcv, {
-      intraday: timeframe === '1m',
+    const isIntraday = timeframe === '1m';
+    const rawSorted = sanitizeOhlcvBars(ohlcv, {
+      intraday: isIntraday,
       filterOutliers: true,
+    });
+
+    // Guarantee strictly unique mapped Lightweight Charts Time keys (no gaps/duplicates)
+    const byChartTime = new Map<string, OhlcvPoint>();
+    for (const bar of rawSorted) {
+      const t = toChartTime(bar.date, isIntraday);
+      byChartTime.set(String(t), bar);
+    }
+    const sorted = Array.from(byChartTime.values()).sort((a, b) => {
+      const ta = toChartTime(a.date, isIntraday);
+      const tb = toChartTime(b.date, isIntraday);
+      if (typeof ta === 'number' && typeof tb === 'number') return ta - tb;
+      return String(ta).localeCompare(String(tb));
     });
 
     if (sorted.length === 0) {
@@ -331,7 +350,7 @@ export function TradingViewTerminal({
       : null;
 
     const candleData = sorted.map((d) => ({
-      time: toChartTime(d.date),
+      time: toChartTime(d.date, isIntraday),
       open: d.open,
       high: d.high,
       low: d.low,
@@ -339,7 +358,7 @@ export function TradingViewTerminal({
     }));
 
     const volumeData = sorted.map((d) => ({
-      time: toChartTime(d.date),
+      time: toChartTime(d.date, isIntraday),
       value: d.volume,
       color: d.close >= d.open ? 'rgba(5, 150, 105, 0.35)' : 'rgba(220, 38, 38, 0.35)',
     }));
@@ -348,11 +367,11 @@ export function TradingViewTerminal({
 
     s.candles.setData(candleData);
     s.volume?.setData(volumeData);
-    s.sma?.setData(inds.sma20.map((p) => ({ time: toChartTime(p.time), value: p.value })));
-    s.ema?.setData(inds.ema20.map((p) => ({ time: toChartTime(p.time), value: p.value })));
-    s.bbUpper?.setData(inds.bbUpper.map((p) => ({ time: toChartTime(p.time), value: p.value })));
-    s.bbLower?.setData(inds.bbLower.map((p) => ({ time: toChartTime(p.time), value: p.value })));
-    s.rsi?.setData(inds.rsi14.map((p) => ({ time: toChartTime(p.time), value: p.value })));
+    s.sma?.setData(inds.sma20.map((p) => ({ time: toChartTime(p.time, isIntraday), value: p.value })));
+    s.ema?.setData(inds.ema20.map((p) => ({ time: toChartTime(p.time, isIntraday), value: p.value })));
+    s.bbUpper?.setData(inds.bbUpper.map((p) => ({ time: toChartTime(p.time, isIntraday), value: p.value })));
+    s.bbLower?.setData(inds.bbLower.map((p) => ({ time: toChartTime(p.time, isIntraday), value: p.value })));
+    s.rsi?.setData(inds.rsi14.map((p) => ({ time: toChartTime(p.time, isIntraday), value: p.value })));
 
     lastViewKeyRef.current = viewKey;
     lastBarCountRef.current = sorted.length;

@@ -36,17 +36,20 @@ export function aggregateWeeklyOhlcv(dailyBars: OhlcvPoint[]): OhlcvPoint[] {
       if (item.low < low) low = item.low;
       volume += Math.max(0, Number(item.volume || 0));
     }
+    const open = first.open;
+    const close = last.close;
     weekly.push({
-      date: last.date,
-      open: Number(first.open.toFixed(2)),
-      high: Number(Math.max(high, first.open, last.close).toFixed(2)),
-      low: Number(Math.min(low, first.open, last.close).toFixed(2)),
-      close: Number(last.close.toFixed(2)),
+      // Match TradingView weekly bar timestamp convention: first trading day (Sunday/start of DSE week)
+      date: first.date,
+      open: Number(open.toFixed(2)),
+      high: Number(Math.max(high, open, close).toFixed(2)),
+      low: Number(Math.min(low, open, close).toFixed(2)),
+      close: Number(close.toFixed(2)),
       volume: Math.round(volume),
     });
   }
 
-  return weekly.sort((a, b) => a.date.localeCompare(b.date));
+  return sanitizeOhlcvBars(weekly, { intraday: false, filterOutliers: false });
 }
 
 /**

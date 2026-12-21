@@ -330,6 +330,18 @@ def _purge_session_locked_cache_if_needed(now_bst: dt.datetime | None = None) ->
     return purged
 
 
+def _has_stale_fallback_open_bars(rows: list[dict[str, Any]] | None) -> bool:
+    """
+    Returns True when the latest daily candle has open == prev_close (signature of the
+    older board-merge fallback bug that poisoned session open with ycp).
+    """
+    if not rows or len(rows) < 2:
+        return False
+    last_open = _parse_float(rows[-1].get("open"))
+    prev_close = _parse_float(rows[-2].get("close"))
+    return last_open > 0 and prev_close > 0 and abs(last_open - prev_close) <= 1e-6
+
+
 def _get_session_locked_analysis(exchange: str, symbol: str, locked_date: str) -> dict[str, Any] | None:
     key = f"{exchange.upper()}:{symbol.strip().upper()}"
     with _SESSION_LOCKED_CACHE_LOCK:
@@ -338,6 +350,9 @@ def _get_session_locked_analysis(exchange: str, symbol: str, locked_date: str) -
             return None
         entry = (_SESSION_LOCKED_CACHE.get("entries") or {}).get(key)
         if not isinstance(entry, dict) or _parse_float(entry.get("current_price")) <= 0:
+            return None
+        if not entry.get("open_verified") and _has_stale_fallback_open_bars(entry.get("chart_history")):
+            logger.info("Bypassing unverified open==prev_close session cache for %s to fetch real open", key)
             return None
         return _ensure_pivot_fields(dict(entry))
 
@@ -1002,16 +1017,24 @@ def save_symbol_ohlcv_cache(
     symbol: str,
     df: pd.DataFrame,
     source_label: str,
+    *,
+    open_verified: bool | None = None,
 ) -> None:
     norm = _normalize_ohlcv_df(df)
     if norm is None or len(norm) == 0:
         return
     try:
+        effective_open_verified = (
+            bool(open_verified)
+            if open_verified is not None
+            else bool(df.attrs.get("open_verified", False))
+        )
         cache_path = _symbol_cache_path(exchange, symbol)
         payload = {
             "symbol": symbol,
             "exchange": exchange,
             "source_label": source_label,
+            "open_verified": effective_open_verified,
             "cached_at_bst": get_bst_now().strftime("%d %b %Y, %I:%M %p"),
             "updated_ts": int(time.time()),
             "rows": norm.tail(260).to_dict(orient="records"),
@@ -1039,6 +1062,8 @@ def load_symbol_ohlcv_cache_with_meta(
         df = _normalize_ohlcv_df(pd.DataFrame(rows))
         if df is None or len(df) == 0:
             return None
+        open_verified = bool(saved.get("open_verified")) if isinstance(saved, dict) else False
+        df.attrs["open_verified"] = open_verified
         cached_at = str(saved.get("cached_at_bst") or "").strip()
         updated_ts = int(saved.get("updated_ts") or 0)
         label = (
@@ -1933,6 +1958,7 @@ def _sync_disk_ohlcv_caches_from_warm_lookup() -> int:
                     sym,
                     merged,
                     str(saved.get("source_label") or f"Official {exch} Warm 90D OHLCV"),
+                    open_verified=bool(saved.get("open_verified")),
                 )
                 updated_count += 1
         except Exception as exc:
@@ -2315,16 +2341,26 @@ async def _fetch_dynamic_ohlcv_with_status(
         locked_iso = get_locked_trading_date().isoformat()
         cached_last_date = str(cached_df.iloc[-1]["date"])[:10] if len(cached_df) > 0 else ""
         cache_date_valid = session["is_live"] or (cached_last_date <= locked_iso)
-        if cache_date_valid and len(cached_df) >= 60 and cached_ts > 0 and (time.time() - cached_ts) <= max_age_sec:
+        cached_rows_tail = cached_df.tail(2).to_dict(orient="records") if len(cached_df) >= 2 else []
+        cache_open_ok = bool(cached_df.attrs.get("open_verified")) or not _has_stale_fallback_open_bars(cached_rows_tail)
+        if cache_date_valid and cache_open_ok and len(cached_df) >= 60 and cached_ts > 0 and (time.time() - cached_ts) <= max_age_sec:
             merged_fast = _merge_quote_into_df(cached_df, live_quote)
             if merged_fast is not None and len(merged_fast) > 0:
+                merged_open_verified = bool(cached_df.attrs.get("open_verified")) or bool(live_quote.get("open_is_real"))
+                merged_fast.attrs["open_verified"] = merged_open_verified
                 _record_intraday_tick(exchange, symbol, live_quote)
                 merged_label = f"{cached_label} + {quote_source}"
                 if (
                     abs(float(merged_fast.iloc[-1]["close"]) - float(cached_df.iloc[-1]["close"])) > 1e-6
                     or len(merged_fast) != len(cached_df)
                 ):
-                    save_symbol_ohlcv_cache(exchange, symbol, merged_fast, merged_label)
+                    save_symbol_ohlcv_cache(
+                        exchange,
+                        symbol,
+                        merged_fast,
+                        merged_label,
+                        open_verified=merged_open_verified,
+                    )
                 return merged_fast, merged_label, False
 
     # 2. Tier A Primary: DSE SSR company page (returns BOTH live quote AND 260-day OHLCV in <1s)
@@ -2455,13 +2491,27 @@ async def _fetch_dynamic_ohlcv_with_status(
     if final_df is None or len(final_df) == 0:
         return None
 
+    has_real_source_open = bool(
+        not is_stale
+        and (
+            "Official DSE 260D Historical OHLCV" in " + ".join(source_parts)
+            or (live_quote is not None and live_quote.get("open_is_real"))
+        )
+    )
+    final_df.attrs["open_verified"] = has_real_source_open
     if quote_source and quote_source not in " + ".join(source_parts):
         source_parts.append(quote_source)
     source_label = " + ".join(source_parts) if source_parts else f"Official {exchange} {session_tag} Feed"
 
     if not is_stale and live_quote is not None:
         _record_intraday_tick(exchange, symbol, live_quote)
-        save_symbol_ohlcv_cache(exchange, symbol, final_df, source_label)
+        save_symbol_ohlcv_cache(
+            exchange,
+            symbol,
+            final_df,
+            source_label,
+            open_verified=has_real_source_open,
+        )
     return final_df, source_label, is_stale
 
 
@@ -2505,7 +2555,8 @@ async def fetch_and_analyze_stock(
         cached_ts = float(cached.get("_cached_ts") or 0.0)
         price_stale = warm_ts > 0 and warm_price > 0 and abs(warm_price - cached_price) > 1e-4
         board_newer = max(warm_ts, _WARM_LOOKUP_UPDATED_TS) > cached_ts > 0
-        if not price_stale and not board_newer:
+        open_stale = not cached.get("open_verified") and _has_stale_fallback_open_bars(cached.get("chart_history"))
+        if not price_stale and not board_newer and not open_stale:
             out = _ensure_pivot_fields({k: v for k, v in cached.items() if k != "_cached_ts"})
             out["session"] = session
             out["intraday_history"] = _get_intraday_ticks(exchange, symbol)
@@ -2536,6 +2587,7 @@ async def fetch_and_analyze_stock(
         result["ai_analysis_bn"] = build_deterministic_bangla_advice(result)
     result["session"] = session
     result["is_stale"] = is_stale
+    result["open_verified"] = bool(df.attrs.get("open_verified", False))
     result["intraday_history"] = _get_intraday_ticks(exchange, symbol)
     if is_closed_lock and not is_stale and float(result.get("current_price") or 0.0) > 0:
         _save_session_locked_analysis(exchange, symbol, locked_date, result)
