@@ -452,6 +452,32 @@ function writeClosedAnalysisToLocalStorage(
   }
 }
 
+/**
+ * Detects the legacy snapshot/cache signature where the latest daily bar's open was
+ * overwritten with previous session close (ycp). Returns false once backend explicitly
+ * marks the analysis with `open_verified: true`.
+ */
+export function hasUnverifiedFallbackOpen(analysis: Partial<StockAnalysis> | null | undefined): boolean {
+  if (!analysis || analysis.open_verified === true) return false;
+  const hist = analysis.chart_history;
+  if (!Array.isArray(hist) || hist.length < 2) return false;
+  const lastOpen = Number(hist[hist.length - 1]?.open ?? 0);
+  const prevClose = Number(hist[hist.length - 2]?.close ?? 0);
+  return (
+    Number.isFinite(lastOpen) &&
+    Number.isFinite(prevClose) &&
+    lastOpen > 0 &&
+    prevClose > 0 &&
+    Math.abs(lastOpen - prevClose) <= 1e-6
+  );
+}
+
+function isExactExchangeAnalysis(raw: Record<string, unknown>, exchange: Exchange): boolean {
+  const rawExch = String(raw.exchange || '').trim().toUpperCase();
+  if (!rawExch) return true;
+  return rawExch === exchange;
+}
+
 export function getLockedSessionAnalysisSync(
   symbol: string,
   exchange: Exchange
@@ -469,7 +495,7 @@ export function getLockedSessionAnalysisSync(
   const cacheKey = buildClosedAnalysisKey(cleanSym, exchange, lockedDate);
 
   const memHit = _closedSessionMemoryCache.get(cacheKey);
-  if (memHit && memHit.current_price > 0) {
+  if (memHit && memHit.current_price > 0 && !hasUnverifiedFallbackOpen(memHit)) {
     return memHit;
   }
 
@@ -485,9 +511,14 @@ export function getLockedSessionAnalysisSync(
           parsed &&
           parsed.sessionDate === lockedDate &&
           parsed.analysis &&
-          Number(parsed.analysis.current_price || 0) > 0
+          Number(parsed.analysis.current_price || 0) > 0 &&
+          (!parsed.analysis.exchange || parsed.analysis.exchange === exchange)
         ) {
           const normalized = normalizeStockAnalysis(parsed.analysis, exchange);
+          if (hasUnverifiedFallbackOpen(normalized)) {
+            window.localStorage.removeItem(`${CLOSED_ANALYSIS_LS_PREFIX}${cacheKey}`);
+            return null;
+          }
           _closedSessionMemoryCache.set(cacheKey, normalized);
           return normalized;
         }
@@ -519,9 +550,13 @@ export async function getLockedSessionAnalysis(
     record &&
     record.sessionDate === lockedDate &&
     record.analysis &&
-    Number(record.analysis.current_price || 0) > 0
+    Number(record.analysis.current_price || 0) > 0 &&
+    (!record.analysis.exchange || record.analysis.exchange === exchange)
   ) {
     const normalized = normalizeStockAnalysis(record.analysis, exchange);
+    if (hasUnverifiedFallbackOpen(normalized)) {
+      return null;
+    }
     _closedSessionMemoryCache.set(cacheKey, normalized);
     writeClosedAnalysisToLocalStorage(cacheKey, lockedDate, normalized);
     return normalized;
@@ -541,7 +576,9 @@ export function saveLockedSessionAnalysis(
     !isClosedMarketLockWindow() ||
     analysis.is_stale ||
     analysis.current_price <= 0 ||
-    analysis.chart_history.length < 2
+    analysis.chart_history.length < 2 ||
+    analysis.exchange !== exchange ||
+    hasUnverifiedFallbackOpen(analysis)
   ) {
     return;
   }
@@ -730,10 +767,12 @@ export function getEdgeCachedStockAnalysisSync(
   for (const cacheObj of [_top80CacheData, _mlCacheData]) {
     if (!cacheObj || !cacheObj.analyses) continue;
     if (!isEdgeCacheFreshForCurrentCycle(cacheObj.trading_date)) continue;
-    const exact = cacheObj.analyses[`${exchange}:${cleanSym}`];
-    const raw = exact || (exchange === 'CSE' ? cacheObj.analyses[`DSE:${cleanSym}`] : undefined);
-    if (raw && typeof raw === 'object' && raw.current_price) {
-      return normalizeStockAnalysis(raw, exchange);
+    // Strictly isolate DSE and CSE cache keys — never cross-fallback between exchanges
+    const raw = cacheObj.analyses[`${exchange}:${cleanSym}`];
+    if (raw && typeof raw === 'object' && raw.current_price && isExactExchangeAnalysis(raw, exchange)) {
+      const normalized = normalizeStockAnalysis(raw, exchange);
+      if (hasUnverifiedFallbackOpen(normalized)) continue;
+      return normalized;
     }
   }
   return null;
@@ -748,14 +787,13 @@ export async function getFastEdgeStockAnalysis(
 
   const top80 = _top80CacheData || (await loadPostMarketTop80Cache());
   if (top80 && top80.analyses) {
-    const exact = top80.analyses[`${exchange}:${cleanSym}`];
-    const raw = exact || (exchange === 'CSE' ? top80.analyses[`DSE:${cleanSym}`] : undefined);
-    if (raw && typeof raw === 'object' && raw.current_price) {
-      const isExact = isEdgeCacheFreshForCurrentCycle(top80.trading_date);
-      const normalized = normalizeStockAnalysis(
-        isExact ? raw : { ...raw, is_stale: true },
-        exchange
-      );
+    // Strictly isolate DSE and CSE cache keys — never cross-fallback between exchanges
+    const raw = top80.analyses[`${exchange}:${cleanSym}`];
+    if (raw && typeof raw === 'object' && raw.current_price && isExactExchangeAnalysis(raw, exchange)) {
+      const normalizedRaw = normalizeStockAnalysis(raw, exchange);
+      const isOpenUnverified = hasUnverifiedFallbackOpen(normalizedRaw);
+      const isExact = isEdgeCacheFreshForCurrentCycle(top80.trading_date) && !isOpenUnverified;
+      const normalized = isExact ? normalizedRaw : { ...normalizedRaw, is_stale: true };
       if (isExact && isClosedMarketLockWindow()) {
         saveLockedSessionAnalysis(cleanSym, exchange, normalized);
       }
@@ -784,13 +822,16 @@ export async function getEdgeCachedStockAnalysis(
   if (!cache || !cache.analyses) return null;
   if (!isEdgeCacheFreshForCurrentCycle(cache.trading_date)) return null;
 
-  const exact = cache.analyses[`${exchange}:${cleanSym}`];
-  const raw = exact || (exchange === 'CSE' ? cache.analyses[`DSE:${cleanSym}`] : undefined);
-  if (!raw || typeof raw !== 'object' || !raw.current_price) {
+  // Strictly isolate DSE and CSE cache keys — never cross-fallback between exchanges
+  const raw = cache.analyses[`${exchange}:${cleanSym}`];
+  if (!raw || typeof raw !== 'object' || !raw.current_price || !isExactExchangeAnalysis(raw, exchange)) {
     return null;
   }
 
   const normalized = normalizeStockAnalysis(raw, exchange);
+  if (hasUnverifiedFallbackOpen(normalized)) {
+    return null;
+  }
   if (isClosedMarketLockWindow()) {
     saveLockedSessionAnalysis(cleanSym, exchange, normalized);
   }
@@ -812,9 +853,9 @@ export async function getEdgeCachedStockAnalysisFallback(
     _mlCacheData || (await loadMlAnalysisCache()),
   ]) {
     if (!cache || !cache.analyses) continue;
-    const exact = cache.analyses[`${exchange}:${cleanSym}`];
-    const raw = exact || (exchange === 'CSE' ? cache.analyses[`DSE:${cleanSym}`] : undefined);
-    if (raw && typeof raw === 'object' && raw.current_price) {
+    // Strictly isolate DSE and CSE cache keys — never cross-fallback between exchanges
+    const raw = cache.analyses[`${exchange}:${cleanSym}`];
+    if (raw && typeof raw === 'object' && raw.current_price && isExactExchangeAnalysis(raw, exchange)) {
       return normalizeStockAnalysis({ ...raw, is_stale: true }, exchange);
     }
   }
@@ -1690,11 +1731,11 @@ export async function resolveWatchlistTickerMetrics(
   }
 
   const mlCache = await loadMlAnalysisCache();
-  const rawCached =
-    mlCache?.analyses?.[`DSE:${cleanSym}`] || mlCache?.analyses?.[`CSE:${cleanSym}`];
+  const targetExchange: Exchange = matchedPick?.exchange === 'CSE' ? 'CSE' : 'DSE';
+  const rawCached = mlCache?.analyses?.[`${targetExchange}:${cleanSym}`];
   const cachedAnalysis =
     rawCached && typeof rawCached === 'object' && rawCached.current_price
-      ? normalizeStockAnalysis(rawCached, (rawCached.exchange === 'CSE' ? 'CSE' : 'DSE'))
+      ? normalizeStockAnalysis(rawCached, targetExchange)
       : null;
 
   if (matchedPick) {

@@ -295,6 +295,7 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
       intraday_history: intradayHistory,
       data_source: raw.data_source || 'MukiSoft Live Quantitative Engine',
       is_stale: Boolean(raw.is_stale),
+      open_verified: raw.open_verified === true,
       volume: raw.volume,
       vol_ratio: raw.vol_ratio,
     };
@@ -477,6 +478,7 @@ export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExch
     intraday_history: intradayHistory,
     data_source: raw.data_source || 'MukiSoft Live Quantitative Engine',
     is_stale: Boolean(raw.is_stale),
+    open_verified: raw.open_verified === true,
     volume: raw.volume,
     vol_ratio: raw.vol_ratio,
   };

@@ -78,6 +78,7 @@ export interface StockAnalysis {
   intraday_history?: OhlcvPoint[];
   data_source: string;
   is_stale?: boolean;
+  open_verified?: boolean;
   volume?: number;
   vol_ratio?: number;
   session?: any;  // Asia/Dhaka session info

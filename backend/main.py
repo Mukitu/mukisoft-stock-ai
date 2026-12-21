@@ -1140,10 +1140,17 @@ def _seed_cache_from_edge_ml_snapshot() -> None:
                         bar_high = _parse_float(last_bar.get("high")) if last_bar else 0.0
                         bar_low = _parse_float(last_bar.get("low")) if last_bar else 0.0
                         bar_vol = _parse_float(last_bar.get("volume")) if last_bar else 0.0
+                        open_is_fallback = (
+                            bar_open <= 0
+                            or bar_high <= 0
+                            or bar_low <= 0
+                            or (not item.get("open_verified") and _has_stale_fallback_open_bars(history))
+                        )
                         _WARM_SYMBOL_LOOKUP[exch][sym] = {
                             "date": bar_date,
                             "ltp": price,
-                            "open": bar_open if bar_open > 0 else ycp,
+                            "open": bar_open if (bar_open > 0 and not open_is_fallback) else ycp,
+                            "open_is_real": not open_is_fallback,
                             "high": max(bar_high, price) if bar_high > 0 else max(price, ycp),
                             "low": min(bar_low, price) if bar_low > 0 else min(price, ycp),
                             "close": price,
@@ -1152,7 +1159,7 @@ def _seed_cache_from_edge_ml_snapshot() -> None:
                             "volume": bar_vol if bar_vol > 0 else _parse_float(item.get("volume")),
                             "updated_ts": 0.0,
                             "is_locked_cycle": is_locked_cycle,
-                            "synthetic_ohlc": bar_open <= 0 or bar_high <= 0 or bar_low <= 0,
+                            "synthetic_ohlc": open_is_fallback,
                         }
                         seeded_quotes += 1
                     if isinstance(history, list) and len(history) >= 5:
@@ -1278,7 +1285,8 @@ def _load_edge_fallback_quote_and_history(
 
     analyses = _EDGE_FALLBACK_MEM["analyses"]
     date_iso = _EDGE_FALLBACK_MEM["trading_date"] or get_locked_trading_date().isoformat()
-    item = analyses.get(f"{exchange}:{symbol}") or (analyses.get(f"DSE:{symbol}") if exchange == "CSE" else None)
+    # Strictly isolate DSE and CSE fallback cache lookups — never cross-mix exchange OHLC bars
+    item = analyses.get(f"{exchange}:{symbol}")
     quote: dict[str, Any] | None = None
     hist_df: pd.DataFrame | None = None
     source_label = ""
@@ -1292,6 +1300,8 @@ def _load_edge_fallback_quote_and_history(
                 "date": date_iso,
                 "ltp": price,
                 "open": ycp,
+                "open_is_real": False,
+                "synthetic_ohlc": True,
                 "high": max(price, ycp),
                 "low": min(price, ycp),
                 "close": price,
@@ -1304,9 +1314,9 @@ def _load_edge_fallback_quote_and_history(
         if isinstance(history, list) and len(history) > 0:
             hist_df = _normalize_ohlcv_df(pd.DataFrame(history))
 
-    if quote is None:
+    if quote is None and exchange == "DSE":
         pick = _EDGE_FALLBACK_MEM["picks"].get(symbol)
-        if isinstance(pick, dict):
+        if isinstance(pick, dict) and str(pick.get("exchange") or "DSE").strip().upper() == exchange:
             price = _parse_float(pick.get("price"))
             if price > 0:
                 chg_pct = round(_parse_float(pick.get("change_pct")), 2)
@@ -1315,6 +1325,8 @@ def _load_edge_fallback_quote_and_history(
                     "date": date_iso,
                     "ltp": price,
                     "open": ycp,
+                    "open_is_real": False,
+                    "synthetic_ohlc": True,
                     "high": max(price, ycp),
                     "low": min(price, ycp),
                     "close": price,
@@ -1379,21 +1391,6 @@ def _get_warm_lookup_quote(exchange: str, symbol: str) -> dict[str, Any] | None:
     with _WARM_LOOKUP_LOCK:
         exch_map = _WARM_SYMBOL_LOOKUP.get(exchange, {})
         quote = exch_map.get(symbol)
-        dse_quote = _WARM_SYMBOL_LOOKUP.get("DSE", {}).get(symbol)
-        if exchange == "CSE":
-            if not quote:
-                return dict(dse_quote) if dse_quote else None
-            cse_vol = _parse_float(quote.get("volume"))
-            cse_ts = float(quote.get("updated_ts") or 0.0)
-            dse_ts = float(dse_quote.get("updated_ts") or 0.0) if dse_quote else 0.0
-            # Cross-sync CSE with verified DSE price whenever CSE has no fresh trade or DSE is newer
-            if dse_quote and (
-                bool(quote.get("untraded_today"))
-                or cse_vol <= 0
-                or dse_ts > cse_ts
-            ):
-                return {**dse_quote, "parity_synced": True, "parity_source": "DSE"}
-            return dict(quote)
         if quote:
             return dict(quote)
     return None
@@ -2326,10 +2323,8 @@ async def _fetch_dynamic_ohlcv_with_status(
     )
     quote_source = f"Official {exchange} Warm {session_tag} Board" if live_quote else ""
 
-    # 1. Fast Path: Verified warm quote + fresh persisted 90D OHLCV disk cache (>= 15 sessions)
+    # 1. Fast Path: Strictly exchange-isolated warm quote + fresh persisted 90D OHLCV disk cache
     cached_meta = load_symbol_ohlcv_cache_with_meta(exchange, symbol)
-    if cached_meta is None and exchange == "CSE":
-        cached_meta = load_symbol_ohlcv_cache_with_meta("DSE", symbol)
     if cached_meta is not None and live_quote is not None:
         cached_df, cached_label, cached_ts = cached_meta
         if session["is_live"]:
@@ -2343,6 +2338,9 @@ async def _fetch_dynamic_ohlcv_with_status(
         cache_date_valid = session["is_live"] or (cached_last_date <= locked_iso)
         cached_rows_tail = cached_df.tail(2).to_dict(orient="records") if len(cached_df) >= 2 else []
         cache_open_ok = bool(cached_df.attrs.get("open_verified")) or not _has_stale_fallback_open_bars(cached_rows_tail)
+        # For DSE, require verified real session open before serving from fast-path disk cache
+        if exchange == "DSE" and not bool(cached_df.attrs.get("open_verified")) and _has_stale_fallback_open_bars(cached_rows_tail):
+            cache_open_ok = False
         if cache_date_valid and cache_open_ok and len(cached_df) >= 60 and cached_ts > 0 and (time.time() - cached_ts) <= max_age_sec:
             merged_fast = _merge_quote_into_df(cached_df, live_quote)
             if merged_fast is not None and len(merged_fast) > 0:
@@ -2568,11 +2566,18 @@ async def fetch_and_analyze_stock(
         return None
 
     df, source_label, is_stale = fetched
-    # Re-check warm board only if it holds a fresh live/synced timestamp
+    # Re-check warm board ONLY when it has a fresh live timestamp AND real session open
+    # (never let an unverified open==prev_close warm quote overwrite fresh DSE SSR open)
     latest_warm = _get_warm_lookup_quote(exchange, symbol)
-    if not is_stale and latest_warm and float(latest_warm.get("updated_ts") or 0.0) > 0.0:
+    if (
+        not is_stale
+        and latest_warm
+        and float(latest_warm.get("updated_ts") or 0.0) > 0.0
+        and (latest_warm.get("open_is_real") or not df.attrs.get("open_verified"))
+    ):
         merged_df = _merge_quote_into_df(df, latest_warm)
         if merged_df is not None and len(merged_df) > 0:
+            merged_df.attrs["open_verified"] = bool(df.attrs.get("open_verified")) or bool(latest_warm.get("open_is_real"))
             df = merged_df
     result = _ensure_pivot_fields(analyze_ohlcv_dataframe(symbol, exchange, df, source_label=source_label))
     if AI_API_KEY and not skip_llm:

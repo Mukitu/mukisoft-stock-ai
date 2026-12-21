@@ -207,7 +207,7 @@ export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = t
     const syncHit =
       getLockedSessionAnalysisSync(cleanSym, exchange) ??
       getEdgeCachedStockAnalysisSync(cleanSym, exchange);
-    if (syncHit) {
+    if (syncHit && !syncHit.is_stale) {
       setEdgeCachedData(syncHit);
       return;
     }
@@ -215,17 +215,17 @@ export function useStockAnalysis(symbol: string, exchange: Exchange, enabled = t
     setEdgeCachedData(undefined);
     void (async () => {
       const locked = await getLockedSessionAnalysis(cleanSym, exchange);
-      if (active && locked) {
+      if (active && locked && !locked.is_stale) {
         setEdgeCachedData(locked);
         return;
       }
       const fast = await getFastEdgeStockAnalysis(cleanSym, exchange);
-      if (active && fast) {
+      if (active && fast && fast.isExactCurrentCycle) {
         setEdgeCachedData(fast.analysis);
         return;
       }
       const cached = await getEdgeCachedStockAnalysis(cleanSym, exchange);
-      if (active && cached) {
+      if (active && cached && !cached.is_stale) {
         setEdgeCachedData(cached);
       }
     })();
@@ -314,7 +314,7 @@ export function useMarketTerminalHistory(
     const syncHit =
       getLockedSessionAnalysisSync(cleanSym, exchange) ??
       getEdgeCachedStockAnalysisSync(cleanSym, exchange);
-    if (syncHit && syncHit.chart_history.length >= 15) {
+    if (syncHit && !syncHit.is_stale && syncHit.chart_history.length >= 15) {
       setEdgeCachedData(syncHit);
       return;
     }
@@ -322,12 +322,12 @@ export function useMarketTerminalHistory(
     setEdgeCachedData(undefined);
     void (async () => {
       const locked = await getLockedSessionAnalysis(cleanSym, exchange);
-      if (active && locked && locked.chart_history.length >= 15) {
+      if (active && locked && !locked.is_stale && locked.chart_history.length >= 15) {
         setEdgeCachedData(locked);
         return;
       }
       const fast = await getFastEdgeStockAnalysis(cleanSym, exchange);
-      if (active && fast && fast.analysis.chart_history.length >= 15) {
+      if (active && fast && fast.isExactCurrentCycle && fast.analysis.chart_history.length >= 15) {
         setEdgeCachedData(fast.analysis);
       }
     })();
