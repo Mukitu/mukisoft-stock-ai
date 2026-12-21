@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at_bst": "21 Dec 2026, 06:33 AM",
+  "generated_at_bst": "21 Dec 2026, 06:55 AM",
   "trading_date": "2026-12-20",
   "market_status": "closing",
   "indices": {
@@ -21,7 +21,7 @@
     "badge": "প্রি-মার্কেট প্রস্তুতি · আজ সকাল ১০:০০টায় লেনদেন শুরু (১০:০০ AM – ২:২০ PM BST)",
     "headline": "প্রি-মার্কেট কোয়ান্টিটেটিভ স্ক্রিনার: ক্লোজিং টেকনিক্যাল ফিল্টার",
     "subtext": "সর্বশেষ ২:৪০ PM BST পাবলিক ক্লোজিং ডেটা ও ২০-ইন্ডিকেটর ভিত্তিক টেকনিক্যাল রিসার্চ তালিকা",
-    "bd_time": "21 Dec 2026, 06:33 AM BST"
+    "bd_time": "21 Dec 2026, 06:55 AM BST"
   },
   "picks": [
     {
