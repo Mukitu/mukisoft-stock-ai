@@ -1,5 +1,5 @@
 """
-MukiSoft AI — Single Source of Truth for DSE & CSE Market Schedule (Asia/Dhaka, BST / UTC+6).
+MukiSoft AI — Single Source of Truth for DSE Market Schedule (Asia/Dhaka, BST / UTC+6).
 Pure stdlib module imported by backend/quant_engine.py, backend/main.py, and scripts/generate_daily_picks.py.
 """
 
@@ -136,7 +136,7 @@ def get_market_cycle_key(now: dt.datetime | None = None) -> str:
 
 
 def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
-    """Strict Asia/Dhaka (UTC+6) DSE/CSE session schedule derived from central constants."""
+    """Strict Asia/Dhaka (UTC+6) DSE session schedule derived from central constants."""
     if now is None:
         bd_now = get_bst_now()
     elif now.tzinfo is not None:
@@ -164,7 +164,7 @@ def get_bd_market_session(now: dt.datetime | None = None) -> dict[str, Any]:
                 f" · পোস্ট-ক্লোজিং {REGULAR_CLOSE_CLOCK_BN} – {POST_CLOSE_CLOCK_BN})"
             ),
             "headline": "লাইভ কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল মোমেন্টাম ফিল্টার",
-            "subtext": "পাবলিক DSE/CSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর সূত্রে ফিল্টার করা শিক্ষামূলক ও নিজস্ব রিসার্চ স্ক্রিনার তালিকা",
+            "subtext": "পাবলিক DSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর সূত্রে ফিল্টার করা শিক্ষামূলক ও নিজস্ব রিসার্চ স্ক্রিনার তালিকা",
             "bd_time": bd_time_str,
         }
 

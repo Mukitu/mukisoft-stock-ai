@@ -62,7 +62,7 @@ export function ContactPage() {
 
         <p className="text-xs text-slate-600 leading-relaxed border-t border-slate-100 pt-4">
           <strong className="text-slate-900">MukiSoft Technology</strong>-এর প্রতিষ্ঠাতা ও পরিচালক। সফটওয়্যার
-          ইঞ্জিনিয়ারিং এবং কোয়ান্টিটেটিভ ডেটা অ্যানালিটিক্স গবেষণার মাধ্যমে DSE/CSE পাবলিক ডেটা বিশ্লেষণের জন্য এই শিক্ষামূলক SaaS প্ল্যাটফর্ম নির্মাণ করেছেন।
+          ইঞ্জিনিয়ারিং এবং কোয়ান্টিটেটিভ ডেটা অ্যানালিটিক্স গবেষণার মাধ্যমে DSE পাবলিক ডেটা বিশ্লেষণের জন্য এই শিক্ষামূলক SaaS প্ল্যাটফর্ম নির্মাণ করেছেন।
         </p>
 
         <div className="space-y-2.5 text-xs text-slate-700 border-t border-slate-100 pt-4">

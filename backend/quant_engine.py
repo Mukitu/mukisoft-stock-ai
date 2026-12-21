@@ -828,7 +828,7 @@ def build_top_pick_entry(full: dict[str, Any], exchange: str = "DSE") -> dict[st
     """Builds a canonical TopPick payload directly from analyze_ohlcv_dataframe() output."""
     return {
         "symbol": str(full["symbol"]).strip().upper(),
-        "exchange": exchange if exchange in {"DSE", "CSE"} else str(full.get("exchange") or "DSE"),
+        "exchange": "DSE",
         "price": round(float(full["current_price"]), 2),
         "change_pct": round(float(full["change_pct"]), 2),
         "volume": int(full["volume"]),

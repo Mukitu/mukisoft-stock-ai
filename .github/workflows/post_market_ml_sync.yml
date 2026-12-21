@@ -50,7 +50,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No snapshot changes to commit."
           else
-            git commit -m "chore(ml-sync): update post-market DSE/CSE ML snapshots"
+            git commit -m "chore(ml-sync): update post-market DSE ML snapshots"
             synced=false
             for attempt in 1 2 3; do
               echo "Sync attempt ${attempt}/3: git pull --rebase --autostash origin main before push..."

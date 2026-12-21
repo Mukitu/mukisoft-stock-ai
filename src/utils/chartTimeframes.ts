@@ -2,7 +2,7 @@ import type { OhlcvPoint, TerminalTimeframe } from '../types/market';
 import { sanitizeOhlcvBars } from './ohlcvValidator';
 
 /**
- * Aggregates daily DSE/CSE OHLCV bars into proper weekly candlesticks.
+ * Aggregates daily DSE OHLCV bars into proper weekly candlesticks.
  * Bangladesh trading weeks run Sunday through Thursday (dayOfWeek 0..4),
  * so subtracting `getUTCDay()` groups every Sunday-Thursday session into the same week.
  */
@@ -53,7 +53,7 @@ export function aggregateWeeklyOhlcv(dailyBars: OhlcvPoint[]): OhlcvPoint[] {
 }
 
 /**
- * Returns ONLY real, validated 1-minute intraday ticks recorded from live DSE/CSE updates
+ * Returns ONLY real, validated 1-minute intraday ticks recorded from live DSE updates
  * for the active/latest session date. Never injects synthetic or random mock candles.
  */
 export function buildIntraday1mOhlcv(

@@ -1,5 +1,5 @@
 /**
- * Single Source of Truth for DSE & CSE Market Schedule (Asia/Dhaka, BST / UTC+6).
+ * Single Source of Truth for DSE Market Schedule (Asia/Dhaka, BST / UTC+6).
  * Update trading hours or buffer times here; all session checks, badges, cycle keys,
  * intraday chart ranges, and UI schedule labels derive from these constants.
  */
@@ -11,7 +11,7 @@ export const MARKET_UTC_OFFSET_ISO = '+06:00' as const;
 /** JavaScript Date.getDay() values: Sunday (0) through Thursday (4). */
 export const TRADING_DAYS: readonly number[] = [0, 1, 2, 3, 4] as const;
 
-/** DSE & CSE trading session boundaries in 24-hour HH:MM (BST) format. */
+/** DSE trading session boundaries in 24-hour HH:MM (BST) format. */
 export const MARKET_OPEN_BST = '10:00' as const;
 export const REGULAR_CLOSE_BST = '14:20' as const;
 export const POST_CLOSE_BST = '14:30' as const;

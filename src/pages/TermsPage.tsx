@@ -47,7 +47,7 @@ export function TermsPage() {
                     BSEC (Bangladesh Securities and Exchange Commission)-নিবন্ধিত বিনিয়োগ উপদেষ্টা
                     (Investment Advisor), মার্চেন্ট ব্যাংকার, পোর্টফোলিও ম্যানেজার বা স্টক ব্রোকার নয়
                   </strong>{' '}
-                  এবং ঢাকা স্টক এক্সচেঞ্জ (DSE) বা চট্টগ্রাম স্টক এক্সচেঞ্জ (CSE)-এর সাথে অধিভুক্ত নয়।
+                  এবং ঢাকা স্টক এক্সচেঞ্জ (DSE)-এর সাথে অধিভুক্ত নয়।
                   সকল ইন্ডিকেটর, ML মডেল স্কোর, R1/S1 লেভেল ও স্ক্রিনার আউটপুট কেবল শিক্ষামূলক ও
                   নিজস্ব গবেষণার জন্য—কোনো বিনিয়োগ পরামর্শ বা মুনাফার গ্যারান্টি নয়।
                 </p>
@@ -177,7 +177,7 @@ export function TermsPage() {
               </h2>
             </div>
             <p className="leading-relaxed">
-              পাবলিক DSE/CSE ডেটা উৎসের বিলম্ব, নেটওয়ার্ক ত্রুটি বা স্বয়ংক্রিয় গাণিতিক হিসাবের কারণে
+              পাবলিক DSE ডেটা উৎসের বিলম্ব, নেটওয়ার্ক ত্রুটি বা স্বয়ংক্রিয় গাণিতিক হিসাবের কারণে
               তথ্যে অসঙ্গতি থাকতে পারে। যেকোনো বিনিয়োগ সিদ্ধান্তের আগে অফিশিয়াল{' '}
               <a
                 href="https://www.dsebd.org/"
@@ -186,15 +186,6 @@ export function TermsPage() {
                 className="text-blue-700 font-semibold hover:underline"
               >
                 DSE (dsebd.org)
-              </a>{' '}
-              ও{' '}
-              <a
-                href="https://www.cse.com.bd/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-700 font-semibold hover:underline"
-              >
-                CSE (cse.com.bd)
               </a>{' '}
               তথ্য এবং প্রয়োজনে BSEC-নিবন্ধিত লাইসেন্সপ্রাপ্ত আর্থিক উপদেষ্টার পরামর্শ নিন। অতীতের
               ডেটা ভবিষ্যতের ফলাফলের নিশ্চয়তা দেয় না; আপনার সকল বিনিয়োগ সিদ্ধান্ত, লাভ ও ক্ষতির একক

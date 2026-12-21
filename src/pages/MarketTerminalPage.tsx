@@ -30,7 +30,7 @@ export function MarketTerminalPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialSymbol = (searchParams.get('symbol') || '').trim().toUpperCase();
-  const initialExchange: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
+  const initialExchange: Exchange = 'DSE';
 
   const { openUpgradeModal } = useAuth();
   const {
@@ -65,17 +65,22 @@ export function MarketTerminalPage() {
     rsi: false,
   });
 
-  // Sync URL query params when navigating to /market?symbol=...&exchange=...
+  // Sync URL query params and force any legacy exchange parameter strictly to DSE
   useEffect(() => {
     const qSym = (searchParams.get('symbol') || '').trim().toUpperCase();
-    const qExch: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
-    if (qSym && (qSym !== symbol || qExch !== exchange)) {
+    const rawExch = searchParams.get('exchange');
+    if (rawExch && rawExch.toUpperCase() !== 'DSE') {
+      const nextParams: Record<string, string> = { exchange: 'DSE' };
+      if (qSym || symbol) nextParams.symbol = qSym || symbol;
+      setSearchParams(nextParams, { replace: true });
+    }
+    if (qSym && (qSym !== symbol || exchange !== 'DSE')) {
       setSymbol(qSym);
-      setExchange(qExch);
+      setExchange('DSE');
       setSearchQuery(qSym);
       latestSearchRef.current = qSym;
     }
-  }, [searchParams, symbol, exchange]);
+  }, [searchParams, symbol, exchange, setSearchParams]);
 
   // Share the same 2-free-stock quota for AI signals on /market
   const isSymbolUnlocked =
@@ -194,22 +199,9 @@ export function MarketTerminalPage() {
           }}
           className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center"
         >
-          <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
-            {(['DSE', 'CSE'] as Exchange[]).map((ex) => (
-              <button
-                key={ex}
-                type="button"
-                onClick={() => updateSelection(symbol, ex)}
-                className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                  exchange === ex
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {ex}
-              </button>
-            ))}
-          </div>
+          <span className="inline-flex items-center justify-center bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold px-4 py-2.5 rounded-xl shrink-0">
+            DSE
+          </span>
 
           <StockSearchAutocomplete
             value={searchQuery}
@@ -427,7 +419,7 @@ export function MarketTerminalPage() {
             <strong className="text-slate-900">
               {symbol
                 ? `${symbol} (${exchange}) — Technical Candlestick Terminal`
-                : 'DSE / CSE Technical Candlestick Terminal'}
+                : 'DSE Technical Candlestick Terminal'}
             </strong>
             {timeframeOhlcv.length > 0 && (
               <span className="text-[11px] font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">

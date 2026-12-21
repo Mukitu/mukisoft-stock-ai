@@ -488,7 +488,7 @@ export function findSectorBySymbol(symbol: string): string {
   for (const [sector, symbols] of Object.entries(DSE_CSE_SECTORS)) {
     if (symbols.includes(upper)) return sector;
   }
-  return 'DSE / CSE Equity';
+  return 'DSE Equity';
 }
 
 export function findCompanyNameBySymbol(symbol: string): string {

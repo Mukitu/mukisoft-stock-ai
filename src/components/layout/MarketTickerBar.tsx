@@ -49,7 +49,7 @@ export function MarketTickerBar() {
           <span>সময় (BST / UTC+6):</span>
           <span className="font-mono-num text-slate-200">{liveClock}</span>
           <span aria-hidden="true">·</span>
-          <span>DSE &amp; CSE</span>
+          <span>DSE</span>
         </div>
       </div>
     </div>

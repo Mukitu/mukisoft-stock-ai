@@ -23,7 +23,7 @@ function buildCanvasSignature(): string {
 
     ctx.fillStyle = '#0f172a';
     ctx.font = '600 14px Inter, Arial, sans-serif';
-    ctx.fillText('MukiSoft-DSE-CSE-Quant-v2', 8, 8);
+    ctx.fillText('MukiSoft-DSE-Quant-v2', 8, 8);
 
     ctx.fillStyle = 'rgba(29, 78, 216, 0.72)';
     ctx.beginPath();

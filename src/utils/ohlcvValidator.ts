@@ -87,7 +87,7 @@ export function sanitizeOhlcvBars(
   }
 
   // Conservative outlier filter: catches corrupted decimal/tick spikes (e.g., >3x intraday range
-  // or isolated >2.5x jumps) while keeping legitimate DSE/CSE moves intact.
+  // or isolated >2.5x jumps) while keeping legitimate DSE moves intact.
   const filtered: OhlcvPoint[] = [];
   for (let i = 0; i < sorted.length; i++) {
     const bar = sorted[i];

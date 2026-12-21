@@ -8,7 +8,7 @@ Outputs written atomically to public/assets/ for 0ms Vercel CDN edge hydration:
                                            and all genuine Strong Bullish Setups
   2. public/assets/ml_analysis_cache.json — pre-computed full ML analysis payloads
                                             (indicators, 20 votes, targets/stop-loss,
-                                            chart history, Bangla summary) for active DSE & CSE stocks
+                                            chart history, Bangla summary) for active DSE stocks
   3. public/assets/daily_picks.json      — backwards-compatible qualifying picks snapshot
 """
 
@@ -78,8 +78,6 @@ ALLOWED_EXCHANGE_HOSTS = {
     "dsebd.org",
     "dse.com.bd",
     "www.dse.com.bd",
-    "www.cse.com.bd",
-    "cse.com.bd",
     "mukisoft-stock-ai.onrender.com",
 }
 SYMBOL_REGEX = re.compile(r"^[A-Z0-9&().-]{1,20}$")
@@ -94,7 +92,7 @@ HTTP_HEADERS = {
     "Referer": "https://www.dsebd.org/",
 }
 
-# Core liquid DSE/CSE catalog symbols always included in the post-market ML cache
+# Core liquid DSE catalog symbols always included in the post-market ML cache
 CORE_CACHE_SYMBOLS: list[str] = [
     # Telecommunication
     "GP", "ROBI", "BSCPLC",
@@ -175,8 +173,6 @@ def _http_get_text(
     if not _is_allowlisted_url(url):
         return None
     req_headers = dict(HTTP_HEADERS)
-    if "cse.com.bd" in url:
-        req_headers["Referer"] = "https://www.cse.com.bd/"
 
     last_exc: Exception | None = None
     for attempt in range(1, max_attempts + 1):
@@ -432,136 +428,6 @@ def fetch_dse_legacy_board() -> dict[str, dict[str, Any]]:
     return board
 
 
-def fetch_cse_closing_board() -> dict[str, dict[str, Any]]:
-    """
-    Scrapes CSE official closing price board across current_share_price & current_price
-    with dynamic header detection. Skips untraded/stale rows (vol <= 0) so DSE parity
-    cross-sync supplies the verified latest closing price.
-    """
-    cse_urls = [
-        "https://www.cse.com.bd/market/current_share_price",
-        "https://www.cse.com.bd/market/current_price",
-        "https://cse.com.bd/market/current_share_price",
-        "https://cse.com.bd/market/current_price",
-    ]
-    board: dict[str, dict[str, Any]] = {}
-
-    for url in cse_urls:
-        html = _http_get_text(url, timeout=25.0, max_attempts=3, backoff_base=1.5)
-        if not html:
-            continue
-
-        if BeautifulSoup is not None:
-            soup = BeautifulSoup(html, "html.parser")
-            for table in soup.find_all("table"):
-                sym_idx: int | None = None
-                ltp_idx: int | None = None
-                open_idx: int | None = None
-                high_idx: int | None = None
-                low_idx: int | None = None
-                ycp_idx: int | None = None
-                close_idx: int | None = None
-                vol_idx: int | None = None
-
-                trs = table.find_all("tr")
-                for hdr_tr in trs[:3]:
-                    ths = [th.get_text(" ", strip=True).lower() for th in hdr_tr.find_all("th")]
-                    if len(ths) < 5:
-                        continue
-                    for idx, col in enumerate(ths):
-                        if sym_idx is None and any(k in col for k in ("trading code", "scrip", "symbol", "company", "instrument")):
-                            sym_idx = idx
-                        elif ltp_idx is None and ("ltp" in col or "last trade" in col or "last traded" in col):
-                            ltp_idx = idx
-                        elif open_idx is None and "open" in col:
-                            open_idx = idx
-                        elif high_idx is None and "high" in col:
-                            high_idx = idx
-                        elif low_idx is None and "low" in col:
-                            low_idx = idx
-                        elif ycp_idx is None and any(k in col for k in ("ycp", "yesterday", "prev")):
-                            ycp_idx = idx
-                        elif close_idx is None and "close" in col and "prev" not in col and "yesterday" not in col:
-                            close_idx = idx
-                        elif vol_idx is None and any(k in col for k in ("volume", "vol", "qty")):
-                            vol_idx = idx
-                    if sym_idx is not None:
-                        break
-
-                for tr in trs:
-                    tds = tr.find_all("td")
-                    if len(tds) < 6:
-                        continue
-                    cells = [td.get_text(" ", strip=True) for td in tds]
-                    eff_sym = sym_idx
-                    if eff_sym is None:
-                        c0 = re.sub(r"\s+", "", cells[0]).upper()
-                        eff_sym = 1 if (c0.isdigit() and len(cells) > 1) else 0
-                    if eff_sym >= len(cells):
-                        continue
-                    sym = re.sub(r"\s+", "", cells[eff_sym]).upper()
-                    if not SYMBOL_REGEX.match(sym) or sym in {"TRADINGCODE", "SYMBOL", "SCRIP", "SL", "COMPANY"}:
-                        continue
-
-                    base = eff_sym
-                    ltp = _parse_float(cells[ltp_idx]) if ltp_idx is not None and ltp_idx < len(cells) else _parse_float(cells[base + 1])
-                    open_p = _parse_float(cells[open_idx]) if open_idx is not None and open_idx < len(cells) else (_parse_float(cells[base + 2]) if len(cells) > base + 2 else 0.0)
-                    high_p = _parse_float(cells[high_idx]) if high_idx is not None and high_idx < len(cells) else (_parse_float(cells[base + 3]) if len(cells) > base + 3 else 0.0)
-                    low_p = _parse_float(cells[low_idx]) if low_idx is not None and low_idx < len(cells) else (_parse_float(cells[base + 4]) if len(cells) > base + 4 else 0.0)
-                    ycp = _parse_float(cells[ycp_idx]) if ycp_idx is not None and ycp_idx < len(cells) else (_parse_float(cells[base + 5]) if len(cells) > base + 5 else 0.0)
-                    close_p = _parse_float(cells[close_idx]) if close_idx is not None and close_idx < len(cells) else 0.0
-                    vol = _parse_float(cells[vol_idx]) if vol_idx is not None and vol_idx < len(cells) else _parse_float(cells[-1])
-
-                    price = ltp if ltp > 0 else close_p
-                    if price <= 0 or vol <= 0:
-                        continue
-                    ycp_val = ycp if ycp > 0 else price
-                    final_open = open_p if open_p > 0 else ycp_val
-                    low_cands = [x for x in (low_p, final_open, price) if x > 0]
-                    board[sym] = {
-                        "open": final_open,
-                        "high": max(high_p, final_open, price),
-                        "low": min(low_cands) if low_cands else price,
-                        "close": price,
-                        "ycp": ycp_val,
-                        "volume": vol,
-                    }
-        else:
-            for tr_m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html, re.IGNORECASE | re.DOTALL):
-                cells = [
-                    re.sub(r"<[^>]+>", "", td_m.group(1)).strip()
-                    for td_m in re.finditer(r"<td[^>]*>(.*?)</td>", tr_m.group(1), re.IGNORECASE | re.DOTALL)
-                ]
-                if len(cells) < 8:
-                    continue
-                c0 = re.sub(r"\s+", "", cells[0]).upper()
-                base = 1 if c0.isdigit() else 0
-                sym = re.sub(r"\s+", "", cells[base]).upper()
-                if not SYMBOL_REGEX.match(sym):
-                    continue
-                ltp = _parse_float(cells[base + 1])
-                open_p = _parse_float(cells[base + 2])
-                high_p = _parse_float(cells[base + 3])
-                low_p = _parse_float(cells[base + 4])
-                ycp = _parse_float(cells[base + 5])
-                vol = _parse_float(cells[-1])
-                if ltp <= 0 or vol <= 0:
-                    continue
-                ycp_val = ycp if ycp > 0 else ltp
-                final_open = open_p if open_p > 0 else ycp_val
-                board[sym] = {
-                    "open": final_open,
-                    "high": max(high_p, final_open, ltp),
-                    "low": min([x for x in (low_p, final_open, ltp) if x > 0]),
-                    "close": ltp,
-                    "ycp": ycp_val,
-                    "volume": vol,
-                }
-        if board:
-            return board
-    return board
-
-
 def fetch_dse_live_json_board() -> dict[str, dict[str, Any]]:
     """Fetches full DSE OHLCV+Volume board from https://dse.com.bd/api/live/prices."""
     text = _http_get_text("https://dse.com.bd/api/live/prices", timeout=12.0, max_attempts=3, backoff_base=1.5)
@@ -806,13 +672,9 @@ def build_post_market_snapshots() -> int:
 
     print(f"Starting 100% Full-Exchange Post-Market ML Sync at {generated_at_bst} BST...")
 
-    # 1. Fetch closing DSEX/DS30 indices + homepage ticker board + CSE board concurrently
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pre_exec:
-        idx_fut = pre_exec.submit(fetch_closing_indices_and_home_board)
-        cse_fut = pre_exec.submit(fetch_cse_closing_board)
-        indices, home_board_df = idx_fut.result()
-        cse_board = cse_fut.result()
-    print(f"Indices fetched: DSEX={indices.get('dsex') or 'N/A'}, DS30={indices.get('ds30') or 'N/A'}, CSE={len(cse_board)}")
+    # 1. Fetch closing DSEX/DS30 indices + homepage ticker board
+    indices, home_board_df = fetch_closing_indices_and_home_board()
+    print(f"Indices fetched: DSEX={indices.get('dsex') or 'N/A'}, DS30={indices.get('ds30') or 'N/A'}")
 
     # 2. Fetch full live/closing DSE board (dsebd.org SSR + legacy table + bdshare merged for 100% coverage)
     live_df: pd.DataFrame | None = _run_with_retries(
@@ -936,60 +798,6 @@ def build_post_market_snapshots() -> int:
             if has_90d and is_genuine_strong_bullish(full):
                 verified_strong_buys.append(build_top_pick_entry(full, exchange="DSE"))
 
-    # 4. Run 17-feature XGBoost + 20-indicator engine across 100% of ALL CSE symbols
-    #    with automatic DSE parity cross-sync whenever CSE has no fresh trade (vol <= 0 or missing)
-    if not cse_board:
-        cse_board = fetch_cse_closing_board()
-    print(f"Fetched {len(cse_board)} active CSE closing quotes. Syncing CSE & DSE parity across all tickers...")
-    cse_symbols = set(cse_board.keys()) | {k.split(":", 1)[1] for k in analyses_cache if k.startswith("DSE:")}
-    for sym in sorted(cse_symbols):
-        try:
-            cse_q = cse_board.get(sym)
-            base_dse = analyses_cache.get(f"DSE:{sym}")
-            has_fresh_cse = bool(cse_q and float(cse_q.get("volume") or 0) > 0 and float(cse_q.get("close") or 0) > 0)
-
-            if not has_fresh_cse and base_dse:
-                # Cross-sync CSE directly from verified DSE analysis so CSE never shows stale prices
-                cse_parity = {
-                    **base_dse,
-                    "exchange": "CSE",
-                    "data_source": "Official DSE-CSE Parity Closing Feed (XGBoost + 20 Indicators)",
-                    "session": session,
-                }
-                cse_parity["ai_analysis_bn"] = build_bangla_quantitative_summary(cse_parity)
-                analyses_cache[f"CSE:{sym}"] = cse_parity
-                continue
-
-            if not cse_q or float(cse_q.get("close") or 0) <= 0:
-                continue
-
-            if base_dse and base_dse.get("chart_history"):
-                cse_df = pd.DataFrame(base_dse["chart_history"])
-                cse_df.iloc[-1, cse_df.columns.get_loc("close")] = cse_q["close"]
-                cse_df.iloc[-1, cse_df.columns.get_loc("high")] = max(cse_q["high"], cse_q["close"])
-                cse_df.iloc[-1, cse_df.columns.get_loc("low")] = min(cse_q["low"], cse_q["close"])
-                if cse_q["volume"] > 0:
-                    cse_df.iloc[-1, cse_df.columns.get_loc("volume")] = cse_q["volume"]
-            else:
-                cse_df = build_manual_ohlcv_frame(
-                    open_price=cse_q["open"],
-                    high_price=cse_q["high"],
-                    low_price=cse_q["low"],
-                    close_price=cse_q["close"],
-                    yesterday_close=cse_q["ycp"],
-                    volume=cse_q["volume"],
-                )
-            cse_full = analyze_ohlcv_dataframe(
-                sym,
-                "CSE",
-                cse_df,
-                source_label="Post-Market CSE Closing Feed (XGBoost + 20 Indicators)",
-            )
-            cse_full["ai_analysis_bn"] = build_bangla_quantitative_summary(cse_full)
-            analyses_cache[f"CSE:{sym}"] = {**cse_full, "session": session}
-        except Exception as exc:
-            print(f"[CSE] Skipping {sym}: {exc}")
-
     picks = select_genuine_top_picks(verified_strong_buys, limit=None)
 
     # Only preserve previous snapshot if the exchange scan suffered a complete outage (0 analyses)
@@ -1038,7 +846,7 @@ def build_post_market_snapshots() -> int:
     _atomic_write_json(MARKET_SNAPSHOT_PATH, market_snapshot)
     print(f"Saved market_snapshot.json (DSEX={indices.get('dsex')}, DS30={indices.get('ds30')}, picks={len(picks)})")
 
-    # 6. Write compact ml_analysis_cache.json (100% DSE/CSE pre-computed ML analyses, lightweight for Vercel CDN)
+    # 6. Write compact ml_analysis_cache.json (100% DSE pre-computed ML analyses, lightweight for Vercel CDN)
     if analyses_cache:
         ml_cache_payload = {
             "schema_version": 3,
@@ -1048,7 +856,7 @@ def build_post_market_snapshots() -> int:
             "analyses": analyses_cache,
         }
         _atomic_write_json(ML_ANALYSIS_CACHE_PATH, ml_cache_payload, compact=True)
-        print(f"Saved compact ml_analysis_cache.json ({len(analyses_cache)} DSE/CSE pre-computed ML analyses)")
+        print(f"Saved compact ml_analysis_cache.json ({len(analyses_cache)} DSE pre-computed ML analyses)")
 
     # 7. Keep daily_picks.json synchronized for backwards compatibility
     if picks:
@@ -1200,7 +1008,7 @@ def build_remote_render_ml_snapshots() -> int:
         except Exception:
             pass
 
-    # Sync real ML analyses for ALL DSE & CSE board symbols (no cap)
+    # Sync real ML analyses for ALL DSE board symbols (no cap)
     dse_board_syms: list[str] = []
     if html:
         unesc = html.replace('\\"', '"')
@@ -1209,7 +1017,6 @@ def build_remote_render_ml_snapshots() -> int:
             for m in re.findall(r'"code":"([A-Z0-9&().-]{1,20})","price":"[0-9.,]+"', unesc)
             if SYMBOL_REGEX.match(m.upper())
         ]
-    cse_board_remote = fetch_cse_closing_board()
 
     sync_symbols: list[str] = []
     seen_syms: set[str] = set()
@@ -1218,21 +1025,20 @@ def build_remote_render_ml_snapshots() -> int:
         if sym and sym not in seen_syms:
             seen_syms.add(sym)
             sync_symbols.append(sym)
-    for sym in [*dse_board_syms, *cse_board_remote.keys(), *CORE_CACHE_SYMBOLS]:
+    for sym in [*dse_board_syms, *CORE_CACHE_SYMBOLS]:
         clean = sym.strip().upper()
         if clean and clean not in seen_syms:
             seen_syms.add(clean)
             sync_symbols.append(clean)
 
     analyses_cache: dict[str, dict[str, Any]] = {}
-    print(f"Syncing real XGBoost + 20-indicator analyses for ALL {len(sync_symbols)} DSE/CSE tickers...")
+    print(f"Syncing real XGBoost + 20-indicator analyses for ALL {len(sync_symbols)} DSE tickers...")
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
         futures = [executor.submit(_fetch_live_render_analysis, sym, session) for sym in sync_symbols]
         for fut in concurrent.futures.as_completed(futures):
             sym, payload = fut.result()
             if payload:
-                analyses_cache[f"DSE:{sym}"] = payload
-                analyses_cache[f"CSE:{sym}"] = {**payload, "exchange": "CSE"}
+                analyses_cache[f"DSE:{sym}"] = {**payload, "exchange": "DSE"}
 
     # Only preserve previous snapshot if both /api/daily-picks and full market scan failed
     if not picks and not analyses_cache and DAILY_PICKS_PATH.exists():
@@ -1265,7 +1071,7 @@ def build_remote_render_ml_snapshots() -> int:
             "analyses": analyses_cache,
         }
         _atomic_write_json(ML_ANALYSIS_CACHE_PATH, ml_cache_payload, compact=True)
-        print(f"Saved compact ml_analysis_cache.json ({len(analyses_cache)} DSE/CSE pre-computed ML analyses under 'analyses')")
+        print(f"Saved compact ml_analysis_cache.json ({len(analyses_cache)} DSE pre-computed ML analyses under 'analyses')")
 
     if picks:
         daily_payload = {

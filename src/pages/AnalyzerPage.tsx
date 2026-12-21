@@ -182,7 +182,7 @@ export function AnalyzerPage() {
   const { data: picksData } = useTopPicks();
   const totalQualifyingSignals = picksData?.picks?.length || 0;
   const initialSymbol = (searchParams.get('symbol') || '').trim().toUpperCase();
-  const initialExchange: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
+  const initialExchange: Exchange = 'DSE';
 
   const [exchange, setExchange] = useState<Exchange>(initialExchange);
   const [symbolInput, setSymbolInput] = useState<string>(initialSymbol);
@@ -442,18 +442,23 @@ export function AnalyzerPage() {
     }
   }, [quotaBlocked, isError, queryError]);
 
-  // Sync URL query params if user navigates via deep link
+  // Sync URL query params and force any legacy exchange parameter strictly to DSE
   useEffect(() => {
     const qSym = searchParams.get('symbol')?.trim().toUpperCase();
-    const qExch: Exchange = searchParams.get('exchange')?.toUpperCase() === 'CSE' ? 'CSE' : 'DSE';
-    if (qSym && (qSym !== activeQuery.symbol || qExch !== activeQuery.exchange)) {
+    const rawExch = searchParams.get('exchange');
+    if (rawExch && rawExch.toUpperCase() !== 'DSE') {
+      const nextParams: Record<string, string> = { exchange: 'DSE' };
+      if (qSym || activeQuery.symbol) nextParams.symbol = qSym || activeQuery.symbol;
+      setSearchParams(nextParams, { replace: true });
+    }
+    if (qSym && (qSym !== activeQuery.symbol || activeQuery.exchange !== 'DSE')) {
       setSymbolInput(qSym);
-      setExchange(qExch);
+      setExchange('DSE');
       setOverrideAnalysis(null);
       setQuotaBlocked(false);
-      setActiveQuery({ symbol: qSym, exchange: qExch });
+      setActiveQuery({ symbol: qSym, exchange: 'DSE' });
     }
-  }, [searchParams, activeQuery.symbol, activeQuery.exchange]);
+  }, [searchParams, activeQuery.symbol, activeQuery.exchange, setSearchParams]);
 
   const submitSymbolAnalysis = async (rawSym: string, targetExchange: Exchange) => {
     const clean = rawSym.trim().toUpperCase();
@@ -713,9 +718,6 @@ export function AnalyzerPage() {
   const dseCompanyUrl = cleanUrlSym
     ? `https://www.dsebd.org/company/${encodeURIComponent(cleanUrlSym)}`
     : 'https://www.dsebd.org/';
-  const cseCompanyUrl = cleanUrlSym
-    ? `https://www.cse.com.bd/company/companydetails/${encodeURIComponent(cleanUrlSym)}`
-    : 'https://www.cse.com.bd/market/current_price';
 
   return (
     <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 space-y-6">
@@ -724,10 +726,10 @@ export function AnalyzerPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
           <div>
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-              DSE ও CSE কোয়ান্টিটেটিভ স্টক অ্যানালাইজার
+              DSE কোয়ান্টিটেটিভ স্টক অ্যানালাইজার
             </h1>
             <p className="text-slate-500 text-sm mt-0.5">
-              ট্রেডিং কোড, কোম্পানির নাম বা সেক্টর লিখে খুঁজুন—পাবলিক DSE/CSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর টেকনিক্যাল অ্যানালিটিক্স দেখুন (শিক্ষামূলক রিসার্চ টুল)।
+              ট্রেডিং কোড, কোম্পানির নাম বা সেক্টর লিখে খুঁজুন—পাবলিক DSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর টেকনিক্যাল অ্যানালিটিক্স দেখুন (শিক্ষামূলক রিসার্চ টুল)।
             </p>
           </div>
           <button
@@ -740,22 +742,9 @@ export function AnalyzerPage() {
         </div>
 
         <form onSubmit={handleAnalyzeSubmit} className="flex flex-col md:flex-row gap-3">
-          <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
-            {(['DSE', 'CSE'] as Exchange[]).map((ex) => (
-              <button
-                key={ex}
-                type="button"
-                onClick={() => setExchange(ex)}
-                className={`px-5 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
-                  exchange === ex
-                    ? 'bg-blue-700 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {ex}
-              </button>
-            ))}
-          </div>
+          <span className="inline-flex items-center justify-center bg-slate-100 border border-slate-200 text-slate-800 text-sm font-bold px-5 py-2.5 rounded-xl shrink-0">
+            DSE
+          </span>
 
           <StockSearchAutocomplete
             value={symbolInput}
@@ -801,7 +790,7 @@ export function AnalyzerPage() {
                 স্ক্রিনশট / PDF Vision OCR এবং ম্যানুয়াল OHLCV ইনপুট
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                অফিশিয়াল DSE/CSE পেজ থেকে স্ক্রিনশট পেস্ট (Ctrl+V / Cmd+V), PDF আপলোড বা সরাসরি বাজার দর দিন।
+                অফিশিয়াল DSE পেজ থেকে স্ক্রিনশট পেস্ট (Ctrl+V / Cmd+V), PDF আপলোড বা সরাসরি বাজার দর দিন।
               </p>
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
@@ -812,15 +801,6 @@ export function AnalyzerPage() {
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
               >
                 <span>DSE পেজ</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <a
-                href={cseCompanyUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold"
-              >
-                <span>CSE পেজ</span>
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
@@ -1042,7 +1022,7 @@ export function AnalyzerPage() {
       ) : !activeQuery.symbol && !currentAnalysis ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2.5">
           <p className="text-sm font-bold text-slate-900">
-            লাইভ DSE / CSE কোয়ান্টিটেটিভ বিশ্লেষণ শুরু করুন
+            লাইভ DSE কোয়ান্টিটেটিভ বিশ্লেষণ শুরু করুন
           </p>
           <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
             উপরের সার্চ বারে যেকোনো কোম্পানির কোড, নাম বা সেক্টর লিখে নির্বাচন করুন এবং “টেকনিক্যাল বিশ্লেষণ দেখুন” বাটনে ক্লিক করুন।
@@ -1058,7 +1038,7 @@ export function AnalyzerPage() {
             </p>
             <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
               {failureCount > 0 || elapsedSec >= 6
-                ? 'ক্লাউড AI ইঞ্জিন ও DSE/CSE ডেটা ফিড সংযোগ তৈরি হচ্ছে—অনুগ্রহ করে কয়েক সেকেন্ড অপেক্ষা করুন, ফলাফল স্বয়ংক্রিয়ভাবে প্রদর্শিত হবে।'
+                ? 'ক্লাউড AI ইঞ্জিন ও DSE ডেটা ফিড সংযোগ তৈরি হচ্ছে—অনুগ্রহ করে কয়েক সেকেন্ড অপেক্ষা করুন, ফলাফল স্বয়ংক্রিয়ভাবে প্রদর্শিত হবে।'
                 : LIVE_FEED_WAITING_BN}
             </p>
           </div>

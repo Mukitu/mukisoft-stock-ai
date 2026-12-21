@@ -13,8 +13,7 @@ export function AboutPage() {
           MukiSoft AI — কোয়ান্টিটেটিভ মার্কেট রিসার্চ ও টেকনিক্যাল অ্যানালিটিক্স সফটওয়্যার
         </h1>
         <p className="text-slate-600 leading-relaxed text-base">
-          <strong className="text-slate-900">MukiSoft Stock AI</strong> হলো ঢাকা স্টক এক্সচেঞ্জ (DSE) এবং
-          চট্টগ্রাম স্টক এক্সচেঞ্জ (CSE)-এর পাবলিক মার্কেট ডেটা নিয়ে শিক্ষামূলক গবেষণা ও স্ব-পরিচালিত (self-directed) টেকনিক্যাল বিশ্লেষণের জন্য নির্মিত একটি{' '}
+          <strong className="text-slate-900">MukiSoft Stock AI</strong> হলো ঢাকা স্টক এক্সচেঞ্জ (DSE)-এর পাবলিক মার্কেট ডেটা নিয়ে শিক্ষামূলক গবেষণা ও স্ব-পরিচালিত (self-directed) টেকনিক্যাল বিশ্লেষণের জন্য নির্মিত একটি{' '}
           <strong className="text-slate-900">কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স SaaS প্ল্যাটফর্ম</strong>।
           MukiSoft Technology কোনো BSEC-নিবন্ধিত বিনিয়োগ উপদেষ্টা, মার্চেন্ট ব্যাংকার বা স্টক ব্রোকার নয় এবং কোনো শেয়ার কেনাবেচার টিপস বা বিনিয়োগ পরামর্শ প্রদান করে না।
         </p>
@@ -78,7 +77,7 @@ export function AboutPage() {
           <div className="p-5 rounded-xl bg-slate-50 border border-slate-200">
             <strong className="text-blue-700 block mb-1.5 text-base">১৭-ফিচার কোয়ান্টিটেটিভ মডেল</strong>
             <p className="text-slate-600 leading-relaxed">
-              DSE ও CSE-এর পাবলিক ঐতিহাসিক প্রাইস অ্যাকশন ও ভলিউম প্যাটার্ন থেকে গাণিতিক স্কোরিংয়ের জন্য তৈরি ১৭-ফিচার XGBoost রিসার্চ মডেল।
+              DSE-এর পাবলিক ঐতিহাসিক প্রাইস অ্যাকশন ও ভলিউম প্যাটার্ন থেকে গাণিতিক স্কোরিংয়ের জন্য তৈরি ১৭-ফিচার XGBoost রিসার্চ মডেল।
             </p>
           </div>
           <div className="p-5 rounded-xl bg-slate-50 border border-slate-200">

@@ -35,7 +35,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
-      - name: Fetch latest DSE/CSE prices & 90D ML snapshots
+      - name: Fetch latest DSE prices & 90D ML snapshots
         env:
           BDSHARE_SOURCE: new
         run: python3 scripts/generate_daily_picks.py
@@ -48,7 +48,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No snapshot changes to commit."
           else
-            git commit -m "chore(daily-sync): update 2:40 PM BST DSE/CSE prices & 90D ML snapshots"
+            git commit -m "chore(daily-sync): update 2:40 PM BST DSE prices & 90D ML snapshots"
             synced=false
             for attempt in 1 2 3; do
               echo "Sync attempt ${attempt}/3: git pull --rebase origin main before push..."

@@ -30,7 +30,7 @@ import {
 
 export function HomePage() {
   const navigate = useNavigate();
-  const [exchange, setExchange] = useState<Exchange>('DSE');
+  const exchange: Exchange = 'DSE';
   const [symbolInput, setSymbolInput] = useState('');
   const [isCheckingQuota, setIsCheckingQuota] = useState(false);
 
@@ -99,7 +99,7 @@ export function HomePage() {
           {/* Block 1: Compact Hero Header */}
           <div className="order-1 lg:col-span-7 lg:col-start-1 lg:row-start-1 flex flex-col justify-end space-y-2.5 sm:space-y-4 min-w-0">
             <div className="text-[11px] sm:text-xs font-semibold text-blue-700 tracking-wide leading-snug">
-              কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স প্ল্যাটফর্ম · DSE ও CSE
+              কোয়ান্টিটেটিভ রিসার্চ ও টেকনিক্যাল ইন্ডিকেটর অ্যানালিটিক্স প্ল্যাটফর্ম · DSE
             </div>
 
             <h1 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-slate-900 leading-[1.18] tracking-tight max-w-2xl">
@@ -107,7 +107,7 @@ export function HomePage() {
             </h1>
 
             <p className="hidden sm:block text-slate-600 text-sm sm:text-base lg:text-lg leading-relaxed max-w-2xl">
-              ঢাকা ও চট্টগ্রাম স্টক এক্সচেঞ্জের (DSE ও CSE) পাবলিক মার্কেট ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর
+              ঢাকা স্টক এক্সচেঞ্জের (DSE) পাবলিক মার্কেট ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর
               অ্যানালিটিক্স ইঞ্জিনের মাধ্যমে শিক্ষামূলক ও নিজস্ব গবেষণার জন্য R1/S1 টেকনিক্যাল লেভেল ও বাংলা ডেটা রিপোর্ট তৈরি করুন।
             </p>
           </div>
@@ -123,7 +123,7 @@ export function HomePage() {
             className="order-3 lg:col-span-7 lg:col-start-1 lg:row-start-2 flex flex-col justify-start space-y-5 min-w-0 pt-1 lg:pt-0 scroll-mt-20"
           >
             <p className="sm:hidden text-slate-600 text-xs leading-relaxed">
-              পাবলিক DSE ও CSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর টেকনিক্যাল অ্যানালিটিক্স দেখুন (শিক্ষামূলক রিসার্চ টুল)।
+              পাবলিক DSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর টেকনিক্যাল অ্যানালিটিক্স দেখুন (শিক্ষামূলক রিসার্চ টুল)।
             </p>
 
             {/* Quick Search Form */}
@@ -131,15 +131,9 @@ export function HomePage() {
               onSubmit={handleQuickSearch}
               className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 w-full max-w-xl min-w-0"
             >
-              <select
-                aria-label="Select exchange"
-                value={exchange}
-                onChange={(e) => setExchange(e.target.value as Exchange)}
-                className="w-full sm:w-auto bg-white border border-slate-300 text-slate-900 text-sm font-semibold rounded-xl px-3.5 py-3 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/15 shrink-0"
-              >
-                <option value="DSE">DSE (ঢাকা)</option>
-                <option value="CSE">CSE (চট্টগ্রাম)</option>
-              </select>
+              <span className="inline-flex items-center justify-center bg-slate-100 border border-slate-300 text-slate-800 text-sm font-bold rounded-xl px-4 py-3 shrink-0">
+                DSE
+              </span>
 
               <StockSearchAutocomplete
                 value={symbolInput}
@@ -181,7 +175,7 @@ export function HomePage() {
                 <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">টেকনিক্যাল ইন্ডিকেটর</div>
               </div>
               <div className="min-w-0">
-                <div className="text-lg sm:text-2xl font-bold text-slate-900 font-mono-num">DSE · CSE</div>
+                <div className="text-lg sm:text-2xl font-bold text-slate-900 font-mono-num">DSE</div>
                 <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">পাবলিক ডেটা অ্যানালিটিক্স</div>
               </div>
             </div>
@@ -247,7 +241,7 @@ export function HomePage() {
               <Loader2 className="w-8 h-8 text-blue-700 animate-spin mx-auto" />
               <p className="text-sm font-semibold text-slate-800">{LIVE_FEED_WAITING_BN}</p>
               <p className="text-xs text-slate-500">
-                DSE ও CSE লাইভ ডেটা থেকে ১৭-ফিচার XGBoost ও ২০-ইন্ডিকেটর (১৪–২০/২০) যাচাই চলছে।
+                DSE লাইভ ডেটা থেকে ১৭-ফিচার XGBoost ও ২০-ইন্ডিকেটর (১৪–২০/২০) যাচাই চলছে।
               </p>
             </div>
           ) : picks.length === 0 ? (
@@ -486,7 +480,7 @@ export function HomePage() {
               কেন নিজস্ব মার্কেট রিসার্চের জন্য MukiSoft AI ব্যবহার করবেন?
             </h2>
             <p className="text-slate-600 text-sm">
-              কোনো শেয়ার কেনার টিপস বা বিনিয়োগ পরামর্শ নয়—পাবলিক DSE/CSE ঐতিহাসিক OHLCV ডেটা, গাণিতিক মডেল এবং ২০টি টেকনিক্যাল ইন্ডিকেটরের স্বয়ংক্রিয় বিশ্লেষণ, কেবল শিক্ষামূলক ও রিসার্চ ব্যবহারের জন্য।
+              কোনো শেয়ার কেনার টিপস বা বিনিয়োগ পরামর্শ নয়—পাবলিক DSE ঐতিহাসিক OHLCV ডেটা, গাণিতিক মডেল এবং ২০টি টেকনিক্যাল ইন্ডিকেটরের স্বয়ংক্রিয় বিশ্লেষণ, কেবল শিক্ষামূলক ও রিসার্চ ব্যবহারের জন্য।
             </p>
           </div>
 
@@ -495,7 +489,7 @@ export function HomePage() {
               <BarChart3 className="w-6 h-6 text-blue-700" />
               <h3 className="text-base font-bold text-slate-900">১৭-ফিচার XGBoost + ২০ সূচক</h3>
               <p className="text-slate-600 text-sm leading-relaxed">
-                DSE ও CSE-এর ৯০-দিনের ঐতিহাসিক প্রাইস অ্যাকশন থেকে SMA, EMA, Wilder RSI, MACD, Bollinger Bands ও ভলিউম রেশিও স্বয়ংক্রিয়ভাবে হিসাব করে।
+                DSE-এর ৯০-দিনের ঐতিহাসিক প্রাইস অ্যাকশন থেকে SMA, EMA, Wilder RSI, MACD, Bollinger Bands ও ভলিউম রেশিও স্বয়ংক্রিয়ভাবে হিসাব করে।
               </p>
             </div>
 
@@ -525,7 +519,7 @@ export function HomePage() {
             <div className="max-w-2xl space-y-2 min-w-0">
               <div className="text-xs font-semibold text-sky-400">MukiSoft Technology Quantitative Engine</div>
               <h2 className="text-xl sm:text-3xl font-bold text-white">
-                আপনার DSE ও CSE মার্কেট বিশ্লেষণকে ডেটা-চালিত করুন আজই
+                আপনার DSE মার্কেট বিশ্লেষণকে ডেটা-চালিত করুন আজই
               </h2>
               <p className="text-slate-300 text-sm leading-relaxed">
                 ফ্রি অ্যাকাউন্ট তৈরি করে ফ্রি ট্রায়াল ও আপনার স্থায়ী ব্যক্তিগত ওয়াচলিস্ট ব্যবহার করুন—সাথে পান আনলিমিটেড স্ক্রিনার স্ক্যান, ২০-ইন্ডিকেটর ড্যাশবোর্ড ও ক্যান্ডেলস্টিক চার্ট।

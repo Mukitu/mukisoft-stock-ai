@@ -174,7 +174,7 @@ export function getBDMarketSession(baseDate: Date = new Date()): MarketSessionIn
       badge: `লাইভ মার্কেট সেশন চলছে (${MARKET_SCHEDULE_LABELS.regularRangeBn} · পোস্ট-ক্লোজিং ${MARKET_SCHEDULE_LABELS.postClosingShortBn})`,
       headline: 'লাইভ কোয়ান্টিটেটিভ স্ক্রিনার: টেকনিক্যাল মোমেন্টাম ফিল্টার',
       subtext:
-        'পাবলিক DSE/CSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর সূত্রে ফিল্টার করা শিক্ষামূলক ও নিজস্ব রিসার্চ স্ক্রিনার তালিকা',
+        'পাবলিক DSE ডেটা থেকে ১৭-ফিচার গাণিতিক মডেল ও ২০-ইন্ডিকেটর সূত্রে ফিল্টার করা শিক্ষামূলক ও নিজস্ব রিসার্চ স্ক্রিনার তালিকা',
       bd_time: bdTime,
     };
   }

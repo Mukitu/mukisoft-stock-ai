@@ -187,9 +187,9 @@ function normalizeOhlcvSeries(
  * Normalizes legacy or new backend payloads into a fully synchronized StockAnalysis object.
  * Fixes the roc5 temporal dead zone bug and guarantees metric cards & report numbers always match.
  */
-export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, fallbackExchange: Exchange = 'DSE'): StockAnalysis {
+export function normalizeStockAnalysis(raw: Partial<StockAnalysis>, _fallbackExchange: Exchange = 'DSE'): StockAnalysis {
   const symbol = (raw.symbol || '').trim().toUpperCase();
-  const exchange: Exchange = raw.exchange === 'CSE' ? 'CSE' : fallbackExchange;
+  const exchange: Exchange = 'DSE';
   const price = Number(raw.current_price || 0);
 
   const history = normalizeOhlcvSeries(raw.chart_history, false);

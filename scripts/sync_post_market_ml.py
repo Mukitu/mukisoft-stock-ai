@@ -1,7 +1,7 @@
 """
 MukiSoft AI — Post-Market Top-80 Static Edge Pre-Warmer (2:45 PM BST).
 Pre-computes full closing OHLCV + 20-indicator consensus + Classical Pivot Point (P)
-snapshots for the top 80 most-traded DSE/CSE tickers into static edge JSON
+snapshots for the top 80 most-traded DSE tickers into static edge JSON
 (`public/data/post_market_top80.json` and `dist/data/post_market_top80.json` when present)
 so popular tickers load instantaneously (< 200ms) from CDN during closed-market hours.
 """
@@ -36,22 +36,13 @@ from generate_daily_picks import (  # noqa: E402
     _fetch_live_render_analysis,
     _parse_float,
     _run_with_retries,
-    build_bangla_quantitative_summary,
     fetch_closing_indices_and_home_board,
-    fetch_cse_closing_board,
     fetch_dse_legacy_board,
     fetch_dse_live_json_board,
 )
 
 if HAS_LOCAL_ML_STACK:
-    import pandas as pd
     from bdshare import get_current_trade_data
-    from quant_engine import (
-        analyze_ohlcv_dataframe,
-        build_manual_ohlcv_frame,
-    )
-else:
-    pd = None  # type: ignore[assignment]
 
 PUBLIC_DATA_PATH = ROOT_DIR / "public" / "data" / "post_market_top80.json"
 DIST_DATA_PATH = ROOT_DIR / "dist" / "data" / "post_market_top80.json"
@@ -60,7 +51,7 @@ FRONTEND_DIST_DATA_PATH = ROOT_DIR / "frontend" / "dist" / "data" / "post_market
 TOP_N_TICKERS = 80
 EDGE_HISTORY_BARS = 180
 
-# High-interest DSE/CSE flagship tickers guaranteed priority alongside top-volume movers
+# High-interest DSE flagship tickers guaranteed priority alongside top-volume movers
 FLAGSHIP_TICKERS: tuple[str, ...] = (
     "UPGDCL",
     "REPUBLIC",
@@ -79,60 +70,49 @@ FLAGSHIP_TICKERS: tuple[str, ...] = (
     "BSC",
     "MARICO",
     "OLYMPIC",
-    "IDLC",
     "PUBALIBANK",
-    "JAMUNAOIL",
-    "MPETROLEUM",
-    "PADMAOIL",
-    "SUMITPOWER",
-    "POWERGRID",
-    "TITASGAS",
-    "BEACONPHAR",
-    "IBNSINA",
-    "ORIONPHARM",
-    "ACI",
+    "DUTCHBANGL",
+    "EASTERNINS",
+    "BERGERPBL",
+    "ISLAMIBANK",
+    "MTBL",
+    "JAMUNABANK",
+    "UCB",
+    "BANKASIA",
+    "BSRMLTD",
     "BSRMSTEEL",
     "GPHISPAT",
-    "DUTCHBANGL",
-    "TRUSTBANK",
-    "UCB",
-    "MTB",
-    "BANKASIA",
-    "LANKABAFIN",
     "HEIDELBCEM",
-    "SQUARETEXT",
-    "MALEKSPIN",
-    "ENVOYTEX",
-    "GENEXIL",
-    "AGNISYSL",
-    "DELTALIFE",
-    "GREENDELT",
     "UNIQUEHRL",
+    "ORIONPHARM",
+    "ORIONINFU",
+    "KOHINOOR",
     "SEAPEARL",
-    "UNILEVERCL",
-    "LOVELLO",
-    "INTRACO",
 )
 
 
-def _compact_edge_entry(full: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
-    """Ensures Classical Pivot Point fields and keeps chart_history compact for fast CDN delivery."""
-    entry = {k: v for k, v in full.items() if k not in {"quota", "_cached_ts"}}
-    history = entry.get("chart_history") or []
-    if isinstance(history, list) and len(history) > EDGE_HISTORY_BARS:
-        entry["chart_history"] = history[-EDGE_HISTORY_BARS:]
+def _compact_edge_entry(raw: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
+    """Produces a compact DSE-only edge cache entry with full OHLCV + Pivot Point fields."""
+    entry = {k: v for k, v in raw.items() if k not in {"intraday_history", "quota", "_cached_ts"}}
+    entry["exchange"] = "DSE"
+    history = list(entry.get("chart_history") or [])
+    if len(history) > EDGE_HISTORY_BARS:
+        history = history[-EDGE_HISTORY_BARS:]
+    entry["chart_history"] = history
 
-    price = round(float(entry.get("current_price") or 0.0), 2)
+    price = round(_parse_float(entry.get("current_price")), 2)
     sr = dict(entry.get("support_resistance") or {})
-    raw_pivot = entry.get("pivot_point", sr.get("pivot_point"))
-    if isinstance(raw_pivot, (int, float)) and raw_pivot > 0:
-        pivot_point = round(float(raw_pivot), 2)
+    raw_pivot = _parse_float(entry.get("pivot_point") or sr.get("pivot_point"))
+    if raw_pivot > 0:
+        pivot_point = round(raw_pivot, 2)
+    elif history:
+        latest = history[-1]
+        c_val = _parse_float(latest.get("close"), price)
+        h_val = max(_parse_float(latest.get("high"), c_val), c_val)
+        l_val = min(_parse_float(latest.get("low"), c_val), c_val)
+        pivot_point = round((h_val + l_val + c_val) / 3.0, 2)
     else:
-        latest = entry["chart_history"][-1] if entry.get("chart_history") else {}
-        c_val = float(latest.get("close") or price)
-        h_val = max(float(latest.get("high") or c_val), c_val)
-        l_val = min(float(latest.get("low") or c_val), c_val)
-        pivot_point = round((h_val + l_val + c_val) / 3.0, 2) if c_val > 0 else price
+        pivot_point = price
 
     pivot_status = "above_pivot" if price >= pivot_point else "below_pivot"
     sr["pivot_point"] = pivot_point
@@ -145,11 +125,8 @@ def _compact_edge_entry(full: dict[str, Any], session: dict[str, Any]) -> dict[s
     return entry
 
 
-def _select_top_80_symbols(
-    board_map: dict[str, dict[str, Any]],
-    cse_board: dict[str, dict[str, Any]],
-) -> list[str]:
-    """Selects top 80 most-traded tickers by closing volume/turnover plus flagship tickers."""
+def _select_top_80_symbols(board_map: dict[str, dict[str, Any]]) -> list[str]:
+    """Selects top 80 most-traded DSE tickers by closing volume/turnover plus flagship tickers."""
     volume_scores: dict[str, float] = {}
     for sym, q in board_map.items():
         price = _parse_float(q.get("close"))
@@ -159,21 +136,14 @@ def _select_top_80_symbols(
             turnover = val if val > 0 else (price * vol)
             volume_scores[sym] = turnover + vol * 0.01
 
-    for sym, q in cse_board.items():
-        price = _parse_float(q.get("close"))
-        vol = _parse_float(q.get("volume"))
-        if price > 0 and vol > 0:
-            volume_scores[sym] = max(volume_scores.get(sym, 0.0), price * vol)
-
     ranked_by_activity = sorted(volume_scores.keys(), key=lambda s: volume_scores[s], reverse=True)
 
     selected: list[str] = []
     seen: set[str] = set()
-    # Reserve up to 35 slots for top flagship stocks that traded or exist on board, then fill remaining up to 80 by top volume
     for sym in FLAGSHIP_TICKERS:
         if sym in seen:
             continue
-        if not board_map or sym in board_map or sym in cse_board:
+        if not board_map or sym in board_map:
             seen.add(sym)
             selected.append(sym)
         if len(selected) >= TOP_N_TICKERS:
@@ -204,13 +174,9 @@ def build_top80_from_local_ml_stack() -> int:
     generated_at_bst = now_bst.strftime("%d %b %Y, %I:%M %p")
     trading_date = get_locked_trading_date(now_bst).isoformat()
 
-    print(f"[sync_post_market_ml] Starting Top-80 post-market sync at {generated_at_bst} BST ({trading_date})...")
+    print(f"[sync_post_market_ml] Starting Top-80 DSE post-market sync at {generated_at_bst} BST ({trading_date})...")
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pre_exec:
-        idx_fut = pre_exec.submit(fetch_closing_indices_and_home_board)
-        cse_fut = pre_exec.submit(fetch_cse_closing_board)
-        _indices, home_board_df = idx_fut.result()
-        cse_board = cse_fut.result()
+    _indices, home_board_df = fetch_closing_indices_and_home_board()
 
     live_df: Any = _run_with_retries(
         get_current_trade_data,
@@ -238,16 +204,22 @@ def build_top80_from_local_ml_stack() -> int:
             ycp = ycp_raw or ltp
             if ltp <= 0:
                 continue
-            opn = _parse_float(row.get("open")) or ycp or ltp
+            raw_open = _parse_float(row.get("open"))
+            open_is_real = raw_open > 0
+            opn = raw_open if open_is_real else (ycp or ltp)
             vol = _parse_float(row.get("volume"))
             val = _parse_float(row.get("value"))
             prev_entry = board_map.get(sym)
             if prev_entry and prev_entry.get("volume", 0) > 0 and vol <= 0:
                 continue
+            kept_open = prev_entry["open"] if (prev_entry and prev_entry.get("open_is_real") and not open_is_real) else opn
+            kept_open_is_real = bool(open_is_real or (prev_entry and prev_entry.get("open_is_real")))
             board_map[sym] = {
-                "open": opn,
-                "high": max(_parse_float(row.get("high")), opn, ltp),
-                "low": min(_parse_float(row.get("low")) or ltp, opn, ltp),
+                "open": kept_open,
+                "open_is_real": kept_open_is_real,
+                "synthetic_ohlc": not kept_open_is_real,
+                "high": max(_parse_float(row.get("high")), kept_open, ltp),
+                "low": min(_parse_float(row.get("low")) or ltp, kept_open, ltp),
                 "close": ltp,
                 "ycp": ycp,
                 "volume": vol,
@@ -260,8 +232,8 @@ def build_top80_from_local_ml_stack() -> int:
                 if sym not in board_map or (board_map[sym].get("volume", 0) <= 0 and row_q.get("volume", 0) > 0):
                     board_map[sym] = row_q
 
-    top80_symbols = _select_top_80_symbols(board_map, cse_board)
-    print(f"[sync_post_market_ml] Selected {len(top80_symbols)} most-traded DSE/CSE symbols...")
+    top80_symbols = _select_top_80_symbols(board_map)
+    print(f"[sync_post_market_ml] Selected {len(top80_symbols)} most-traded DSE symbols...")
 
     # Reuse existing same-day ml_analysis_cache.json entries if already computed in the same cycle
     existing_same_day: dict[str, dict[str, Any]] = {}
@@ -284,9 +256,6 @@ def build_top80_from_local_ml_stack() -> int:
         dse_cached = existing_same_day.get(f"DSE:{sym}")
         if isinstance(dse_cached, dict) and _parse_float(dse_cached.get("current_price")) > 0:
             analyses_out[f"DSE:{sym}"] = _compact_edge_entry(dse_cached, session)
-            cse_cached = existing_same_day.get(f"CSE:{sym}")
-            if isinstance(cse_cached, dict) and _parse_float(cse_cached.get("current_price")) > 0:
-                analyses_out[f"CSE:{sym}"] = _compact_edge_entry(cse_cached, session)
         else:
             symbols_to_compute.append(sym)
 
@@ -303,48 +272,6 @@ def build_top80_from_local_ml_stack() -> int:
                     continue
                 analyses_out[f"DSE:{sym}"] = _compact_edge_entry(full, session)
 
-    # Sync CSE entries for all Top-80 symbols (live CSE closing bar if traded, else DSE-CSE parity)
-    for sym in top80_symbols:
-        if f"CSE:{sym}" in analyses_out:
-            continue
-        base_dse = analyses_out.get(f"DSE:{sym}")
-        cse_q = cse_board.get(sym)
-        has_fresh_cse = bool(cse_q and float(cse_q.get("volume") or 0) > 0 and float(cse_q.get("close") or 0) > 0)
-
-        if not has_fresh_cse and base_dse:
-            cse_parity = {
-                **base_dse,
-                "exchange": "CSE",
-                "data_source": "Official DSE-CSE Parity Closing Feed (XGBoost + 20 Indicators)",
-            }
-            cse_parity["ai_analysis_bn"] = build_bangla_quantitative_summary(cse_parity)
-            analyses_out[f"CSE:{sym}"] = _compact_edge_entry(cse_parity, session)
-        elif cse_q and float(cse_q.get("close") or 0) > 0:
-            if base_dse and base_dse.get("chart_history"):
-                cse_df = pd.DataFrame(base_dse["chart_history"])
-                cse_df.iloc[-1, cse_df.columns.get_loc("close")] = cse_q["close"]
-                cse_df.iloc[-1, cse_df.columns.get_loc("high")] = max(cse_q["high"], cse_q["close"])
-                cse_df.iloc[-1, cse_df.columns.get_loc("low")] = min(cse_q["low"], cse_q["close"])
-                if cse_q["volume"] > 0:
-                    cse_df.iloc[-1, cse_df.columns.get_loc("volume")] = cse_q["volume"]
-            else:
-                cse_df = build_manual_ohlcv_frame(
-                    open_price=cse_q["open"],
-                    high_price=cse_q["high"],
-                    low_price=cse_q["low"],
-                    close_price=cse_q["close"],
-                    yesterday_close=cse_q["ycp"],
-                    volume=cse_q["volume"],
-                )
-            cse_full = analyze_ohlcv_dataframe(
-                sym,
-                "CSE",
-                cse_df,
-                source_label="Post-Market CSE Closing Feed (XGBoost + 20 Indicators)",
-            )
-            cse_full["ai_analysis_bn"] = build_bangla_quantitative_summary(cse_full)
-            analyses_out[f"CSE:{sym}"] = _compact_edge_entry(cse_full, session)
-
     if not analyses_out:
         print("[sync_post_market_ml] Warning: zero analyses produced; preserving previous static edge JSON.")
         return 1
@@ -358,7 +285,7 @@ def build_top80_from_local_ml_stack() -> int:
         "analyses": analyses_out,
     }
     _write_edge_outputs(payload)
-    print(f"[sync_post_market_ml] Saved {len(analyses_out)} Top-80 DSE/CSE snapshots to {PUBLIC_DATA_PATH}")
+    print(f"[sync_post_market_ml] Saved {len(analyses_out)} Top-80 DSE snapshots to {PUBLIC_DATA_PATH}")
     return 0
 
 
@@ -390,7 +317,7 @@ def build_top80_from_remote_render() -> int:
         "analyses": analyses_out,
     }
     _write_edge_outputs(edge_payload)
-    print(f"[sync_post_market_ml] Remote fallback saved {len(analyses_out)} snapshots to {PUBLIC_DATA_PATH}")
+    print(f"[sync_post_market_ml] Remote fallback saved {len(analyses_out)} DSE snapshots to {PUBLIC_DATA_PATH}")
     return 0
 
 

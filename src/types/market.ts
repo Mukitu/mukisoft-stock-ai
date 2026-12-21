@@ -1,4 +1,4 @@
-export type Exchange = 'DSE' | 'CSE';
+export type Exchange = 'DSE';
 export type ActionType = 'BUY' | 'HOLD' | 'SELL' | 'SIDEWAYS';
 export type TerminalTimeframe = '1m' | '1D' | '1W';
 export type PivotStatus = 'above_pivot' | 'below_pivot';
